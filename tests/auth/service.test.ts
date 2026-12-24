@@ -182,7 +182,7 @@ describe('AuthService', () => {
     await expect(svc.verifyAccess(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
   })
 
-  it('verifyAccess rejects token with empty tids', async () => {
+  it('verifyAccess accepts token with empty tids (no tenant scope yet)', async () => {
     const secret = randomBytes(32)
     const svc = new AuthService({ jwtSecret: secret, users: memoryUsersStore(), refreshTokens: memoryRefreshTokenStore() })
     const token = await new SignJWT({ tids: [], role: 'operator' })
@@ -192,7 +192,7 @@ describe('AuthService', () => {
       .setIssuedAt()
       .setExpirationTime('5m')
       .sign(secret)
-    await expect(svc.verifyAccess(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+    await expect(svc.verifyAccess(token)).resolves.toEqual({ sub: 'usr_x', tids: [], role: 'operator' })
   })
 
   // ── SECURITY-001: signup cannot escalate via caller-supplied scope ─────────

@@ -39,7 +39,8 @@ export async function verifyAccessToken(token: string, secret: Uint8Array): Prom
     throw new AuthError('INVALID_TOKEN', 'access token invalid')
   }
   const tids = payload.tids
-  if (!isStringArray(tids) || tids.length === 0) {
+  // An empty array is valid: a user may hold no tenant scope yet.
+  if (!isStringArray(tids)) {
     throw new AuthError('INVALID_TOKEN', 'access token invalid')
   }
   const role = payload.role
