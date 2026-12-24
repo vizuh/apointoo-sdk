@@ -410,6 +410,96 @@ describe('AuthService', () => {
     await expect(svc.refresh(second.refreshToken)).resolves.toBeDefined()
   })
 
+  // issueSession: caller-authenticated user id to session, no lookup by email
+
+  it('issueSession mints a working pair for the exact user id', async () => {
+    const { svc } = makeService()
+    const user = await svc.provisionFirstAdmin({
+      email: 'admin@example.com',
+      password: 'pw_long_enough',
+    })
+    const pair = await svc.issueSession({ userId: user.id })
+    expect(pair.accessToken).toMatch(/^eyJ/)
+    expect(pair.refreshToken).toMatch(/^[A-Za-z0-9_-]+$/)
+    const claims = await svc.verifyAccess(pair.accessToken)
+    expect(claims.sub).toBe(user.id)
+    expect(claims.role).toBe('platform_admin')
+    expect(claims.tids).toEqual(['*'])
+  })
+
+  it('issueSession resolves by id only and never consults the email index', async () => {
+    const { svc, users } = makeService()
+    const user = await svc.provisionFirstAdmin({ email: 'a@b.c', password: 'good-password' })
+    const byEmail = vi.spyOn(users, 'findByEmail')
+    const pair = await svc.issueSession({ userId: user.id })
+    expect(byEmail).not.toHaveBeenCalled()
+    await expect(svc.verifyAccess(pair.accessToken)).resolves.toMatchObject({ sub: user.id })
+    // An email is not an id: it must not select the account.
+    await expect(svc.issueSession({ userId: 'a@b.c' })).rejects.toMatchObject({
+      code: 'INVALID_CREDENTIALS',
+    })
+  })
+
+  it('issueSession with an unknown id throws the same INVALID_CREDENTIALS as loginExternal', async () => {
+    const { svc } = makeService()
+    await svc.provisionFirstAdmin({ email: 'a@b.c', password: 'good-password' })
+    const byId = await svc.issueSession({ userId: 'usr_does_not_exist' }).catch((e: unknown) => e)
+    const byEmail = await svc.loginExternal({ email: 'ghost@example.com' }).catch((e: unknown) => e)
+    expect(byId).toMatchObject({ name: 'AuthError', code: 'INVALID_CREDENTIALS' })
+    // Parity check: no new enumeration signal in code or message.
+    expect((byId as Error).message).toBe((byEmail as Error).message)
+  })
+
+  it('issueSession rejects an empty or non-string id without touching the store', async () => {
+    const { svc, users } = makeService()
+    const findById = vi.spyOn(users, 'findById')
+    for (const userId of ['', undefined, null, 42, { $ne: null }]) {
+      await expect(svc.issueSession({ userId: userId as unknown as string })).rejects.toMatchObject(
+        { name: 'AuthError', code: 'INVALID_CREDENTIALS' },
+      )
+    }
+    expect(findById).not.toHaveBeenCalled()
+  })
+
+  it('issueSession on a suspended account throws ACCOUNT_SUSPENDED like login()', async () => {
+    const { svc, users } = makeService()
+    const user = await svc.provisionFirstAdmin({ email: 'a@b.c', password: 'good-password' })
+    await users.updateStatus(user.id, 'suspended')
+    await expect(svc.issueSession({ userId: user.id })).rejects.toMatchObject({
+      code: 'ACCOUNT_SUSPENDED',
+    })
+    // Parity check: the password path responds identically.
+    await expect(svc.login('a@b.c', 'good-password')).rejects.toMatchObject({
+      code: 'ACCOUNT_SUSPENDED',
+    })
+  })
+
+  it('issueSession starts a new family and session on every call', async () => {
+    const { svc } = makeService()
+    const user = await svc.provisionFirstAdmin({ email: 'a@b.c', password: 'good-password' })
+    const first = await svc.issueSession({ userId: user.id })
+    const second = await svc.issueSession({ userId: user.id })
+    expect(second.refreshToken).not.toBe(first.refreshToken)
+    // Independent families: revoking one session leaves the other usable.
+    await svc.revokeSession(first.refreshToken)
+    await expect(svc.refresh(first.refreshToken)).rejects.toMatchObject({ name: 'AuthError' })
+    await expect(svc.refresh(second.refreshToken)).resolves.toBeDefined()
+  })
+
+  it('refresh token minted by issueSession rotates with normal family semantics', async () => {
+    const { svc } = makeService()
+    const user = await svc.provisionFirstAdmin({ email: 'a@b.c', password: 'good-password' })
+    const first = await svc.issueSession({ userId: user.id })
+    const second = await svc.refresh(first.refreshToken)
+    expect(second.refreshToken).not.toBe(first.refreshToken)
+    await expect(svc.verifyAccess(second.accessToken)).resolves.toMatchObject({
+      sub: user.id,
+      role: 'platform_admin',
+    })
+    // The rotated pair keeps rotating, same family lifecycle as a password login.
+    await expect(svc.refresh(second.refreshToken)).resolves.toBeDefined()
+  })
+
   // ── ADR-022 fallback: stores without hasActiveInFamily keep strict semantics ──
 
   function legacyRefreshTokenStore(): RefreshTokenStore {
