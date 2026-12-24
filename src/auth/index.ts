@@ -9,8 +9,10 @@ export {
 } from './password.js'
 export { ACCESS_TOKEN_TTL_SECONDS, issueAccessToken, verifyAccessToken } from './jwt.js'
 export type { RefreshTokenStore, UsersStore } from './stores.js'
+export { isAuthError, isAuthErrorCode } from './guards.js'
 export {
   type AccessClaims,
+  AUTH_ERROR_CODES,
   AuthError,
   type AuthErrorCode,
   type RefreshToken,
