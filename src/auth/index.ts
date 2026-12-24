@@ -7,7 +7,13 @@ export {
   MIN_PASSWORD_LENGTH,
   MAX_PASSWORD_LENGTH,
 } from './password.js'
-export { ACCESS_TOKEN_TTL_SECONDS, issueAccessToken, verifyAccessToken } from './jwt.js'
+export {
+  ACCESS_TOKEN_TTL_SECONDS,
+  issueAccessToken,
+  verifyAccessToken,
+  verifyAccessTokenDetailed,
+  type VerifiedAccessToken,
+} from './jwt.js'
 export type { RefreshTokenStore, UsersStore } from './stores.js'
 export {
   type AccessClaims,

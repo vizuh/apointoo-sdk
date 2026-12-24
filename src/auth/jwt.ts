@@ -28,7 +28,27 @@ export async function issueAccessToken(
     .sign(secret)
 }
 
-export async function verifyAccessToken(token: string, secret: Uint8Array): Promise<AccessClaims> {
+/** Result of {@link verifyAccessTokenDetailed}: the claims plus the token's time bounds. */
+export interface VerifiedAccessToken {
+  claims: AccessClaims
+  /** The `iat` claim (one-second precision). Undefined when the token carries no numeric `iat`. */
+  issuedAt: Date | undefined
+  /** The `exp` claim (one-second precision). Undefined when the token carries no numeric `exp`. */
+  expiresAt: Date | undefined
+}
+
+function numericDate(value: unknown): Date | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? new Date(value * 1000) : undefined
+}
+
+/**
+ * Same checks and errors as {@link verifyAccessToken}, from a single signature verification, but
+ * also returns when the token was issued and when it expires.
+ */
+export async function verifyAccessTokenDetailed(
+  token: string,
+  secret: Uint8Array,
+): Promise<VerifiedAccessToken> {
   let payload: Record<string, unknown>
   try {
     const result = await jwtVerify(token, secret, { issuer: ISSUER, algorithms: ['HS256'] })
@@ -55,12 +75,17 @@ export async function verifyAccessToken(token: string, secret: Uint8Array): Prom
   if (mfaEnrolled !== undefined && typeof mfaEnrolled !== 'boolean') {
     throw new AuthError('INVALID_TOKEN', 'access token invalid')
   }
-  return {
+  const claims: AccessClaims = {
     sub,
     tids,
     role: role as Role,
     ...(mfaEnrolled !== undefined && { mfaEnrolled }),
   }
+  return { claims, issuedAt: numericDate(payload.iat), expiresAt: numericDate(payload.exp) }
+}
+
+export async function verifyAccessToken(token: string, secret: Uint8Array): Promise<AccessClaims> {
+  return (await verifyAccessTokenDetailed(token, secret)).claims
 }
 
 export const ACCESS_TOKEN_TTL_SECONDS = ACCESS_TTL_SECONDS
