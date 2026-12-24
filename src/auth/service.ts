@@ -1,6 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { ACCESS_TOKEN_TTL_SECONDS, issueAccessToken, verifyAccessToken } from './jwt.js'
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  issueAccessToken,
+  type VerifiedAccessToken,
+  verifyAccessToken,
+  verifyAccessTokenDetailed,
+} from './jwt.js'
 import { hashPassword, verifyPassword } from './password.js'
 import type { RefreshTokenStore, UsersStore } from './stores.js'
 import {
@@ -243,6 +249,11 @@ export class AuthService {
 
   async verifyAccess(token: string): Promise<AccessClaims> {
     return verifyAccessToken(token, this.jwtSecret)
+  }
+
+  /** Like {@link verifyAccess}, plus the token's issue and expiry times. */
+  async verifyAccessDetailed(token: string): Promise<VerifiedAccessToken> {
+    return verifyAccessTokenDetailed(token, this.jwtSecret)
   }
 
   async refresh(rawRefreshToken: string, ctx?: RequestContext): Promise<TokenPair> {
