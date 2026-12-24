@@ -15,7 +15,11 @@ export async function issueAccessToken(
   secret: Uint8Array,
   ttlSeconds: number = ACCESS_TTL_SECONDS,
 ): Promise<string> {
-  return new SignJWT({ tids: claims.tids, role: claims.role })
+  return new SignJWT({
+    tids: claims.tids,
+    role: claims.role,
+    ...(claims.mfaEnrolled !== undefined && { mfaEnrolled: claims.mfaEnrolled }),
+  })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(ISSUER)
     .setSubject(claims.sub)
@@ -46,10 +50,15 @@ export async function verifyAccessToken(token: string, secret: Uint8Array): Prom
   if (typeof role !== 'string' || !ROLES.includes(role as Role)) {
     throw new AuthError('INVALID_TOKEN', 'access token invalid')
   }
+  const mfaEnrolled = payload.mfaEnrolled
+  if (mfaEnrolled !== undefined && typeof mfaEnrolled !== 'boolean') {
+    throw new AuthError('INVALID_TOKEN', 'access token invalid')
+  }
   return {
     sub,
     tids,
     role: role as Role,
+    ...(mfaEnrolled !== undefined && { mfaEnrolled }),
   }
 }
 

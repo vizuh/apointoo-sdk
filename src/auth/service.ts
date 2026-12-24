@@ -343,6 +343,7 @@ export class AuthService {
       sub: user.id,
       tids: user.authorizedTenants,
       role: user.role,
+      ...(user.mfaEnrolled !== undefined && { mfaEnrolled: user.mfaEnrolled }),
     }
     const accessToken = await issueAccessToken(claims, this.jwtSecret, this.accessTtl)
     const accessExpiresAt = new Date(Date.now() + this.accessTtl * 1000)
