@@ -3,6 +3,7 @@
 // post-validation entities the pipeline operates on.
 
 import type {
+  Attribution,
   BookingAttribution,
   BookingKitConfig,
   BookingRequestInputWire,
@@ -112,6 +113,7 @@ export type Logger = {
 // ── Re-exports for ergonomics ──────────────────────────────────────────────
 
 export type {
+  Attribution,
   BookingAttribution,
   BookingKitConfig,
   BookingRequestInputWire,

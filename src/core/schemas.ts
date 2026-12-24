@@ -46,6 +46,10 @@ export type TimeWindow = z.infer<typeof timeWindowSchema>
 // Each click ID is the platform's per-click identifier the platform expects
 // back at conversion time. Each browser ID is what the platform's pixel sets.
 
+/**
+ * Booking-named for historical reasons. Prefer `attributionChannelSchema` and
+ * `AttributionChannel` in new code; both names remain supported.
+ */
 export const bookingChannelSchema = z.enum([
   'paid_search', // gclid present OR utm_medium=cpc/ppc
   'paid_social', // fbclid/twclid/etc OR utm_medium=paidsocial
@@ -131,6 +135,7 @@ export const browserIdsSchema = z
   })
   .strict()
 
+/** Prefer `attributionSchema` in new code; both names remain supported. */
 export const bookingAttributionSchema = z
   .object({
     // Last-touch fields — flat for back-compat with v0.5.0 and earlier.
@@ -166,7 +171,16 @@ export const bookingAttributionSchema = z
   })
   .strict()
 
+/** Prefer `Attribution` in new code; both names remain supported. */
 export type BookingAttribution = z.infer<typeof bookingAttributionSchema>
+
+// Neutral names. The same shapes are stored for form submissions and
+// conversion events, not only bookings. These are aliases (the same schema
+// objects and types), so the booking-named and neutral names interchange.
+export const attributionSchema = bookingAttributionSchema
+export type Attribution = BookingAttribution
+export const attributionChannelSchema = bookingChannelSchema
+export type AttributionChannel = BookingChannel
 
 // ── Input from wire ─────────────────────────────────────────────────────────
 // Honeypot disguised as `website` (Pattern 3 — kept verbatim from old kit).
