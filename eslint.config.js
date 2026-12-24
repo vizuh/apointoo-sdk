@@ -20,6 +20,8 @@ export default tseslint.config(
       // them with the formatter instead (Prettier).
       'vitest.config.ts',
       'eslint.config.js',
+      // Plain Node maintenance scripts, also outside the tsconfig project.
+      'scripts/**',
       '.prettierrc.json',
       // Knowledge-graph + temp dirs from /understand-anything skill —
       // generated artifacts, not source.
