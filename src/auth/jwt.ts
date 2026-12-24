@@ -3,7 +3,10 @@ import { jwtVerify, SignJWT } from 'jose'
 import { type AccessClaims, AuthError, type Role } from './types.js'
 
 const ISSUER = 'apointoo'
-const ACCESS_TTL_SECONDS = 5 * 60 // ADR-015: 5-minute access TTL
+// Default access-token TTL: 5 minutes (ADR-015). It is a default, not a fixed value:
+// override it per service with `AuthServiceConfig.accessTtlSeconds`, or per call
+// with the `ttlSeconds` argument of `issueAccessToken`.
+const ACCESS_TTL_SECONDS = 5 * 60
 const ROLES: readonly Role[] = ['platform_admin', 'tenant_admin', 'operator']
 
 function isStringArray(value: unknown): value is string[] {
