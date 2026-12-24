@@ -27,17 +27,13 @@
  * ```
  */
 
-import { createHash } from "node:crypto";
-import type {
-  DomainEvent,
-  DomainEventBus,
-  DomainEventType,
-} from "../../core/events.js";
+import { createHash } from 'node:crypto'
+import type { DomainEvent, DomainEventBus, DomainEventType } from '../../core/events.js'
 import {
   CONSENT_POLICY_PURPOSES,
   consentJurisdictionSchema,
   consentPolicyVersionSchema,
-} from "../../core/schemas.js";
+} from '../../core/schemas.js'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -47,20 +43,20 @@ export type AuditLogEntry = {
    * Keyed by a unique index — duplicate events produce the same ID and the
    * second write is rejected silently (idempotent on replay / sweeper rerun).
    */
-  eventId: string;
+  eventId: string
   /** Event wall-clock time as a Date (converted from event.ts Unix ms). */
-  ts: Date;
-  tenantId: string;
-  eventType: DomainEventType;
+  ts: Date
+  tenantId: string
+  eventType: DomainEventType
   /** Submission ID this event relates to (always present per DomainEventBase). */
-  submissionId: string;
+  submissionId: string
   /**
    * Event payload with sensitive fields stripped.
    * Never contains PII, idempotency keys, or raw vendor tokens.
    */
-  payload: Record<string, unknown>;
-  schemaVersion: 1;
-};
+  payload: Record<string, unknown>
+  schemaVersion: 1
+}
 
 /**
  * Thin write interface. Implement against whatever persistence layer the
@@ -72,7 +68,7 @@ export interface AuditLogWriter {
    * Persist one audit entry. Must be idempotent on `entry.eventId` —
    * i.e. a duplicate eventId must not throw, just silently ignore.
    */
-  write(entry: AuditLogEntry): Promise<void>;
+  write(entry: AuditLogEntry): Promise<void>
 }
 
 // ── Subscriber ────────────────────────────────────────────────────────────────
@@ -91,13 +87,13 @@ export function createAuditLogSubscriber(
 ): () => void {
   return bus.subscribeAll(async (event) => {
     try {
-      const entry = eventToEntry(event);
-      await writer.write(entry);
+      const entry = eventToEntry(event)
+      await writer.write(entry)
     } catch (err) {
-      opts.onError?.(event, err);
+      opts.onError?.(event, err)
       // Fail-open: swallow. Audit lag is acceptable; booking failure is not.
     }
-  });
+  })
 }
 
 // ── Event → Entry mapping ─────────────────────────────────────────────────────
@@ -111,7 +107,7 @@ function eventToEntry(event: DomainEvent): AuditLogEntry {
     submissionId: event.submissionId,
     payload: sanitizePayload(event),
     schemaVersion: 1,
-  };
+  }
 }
 
 /**
@@ -120,8 +116,8 @@ function eventToEntry(event: DomainEvent): AuditLogEntry {
  * the event volumes this system handles).
  */
 function deriveEventId(event: DomainEvent): string {
-  const raw = `${event.type}:${event.tenantId}:${event.submissionId}:${event.ts}`;
-  return createHash("sha256").update(raw).digest("hex").slice(0, 32);
+  const raw = `${event.type}:${event.tenantId}:${event.submissionId}:${event.ts}`
+  return createHash('sha256').update(raw).digest('hex').slice(0, 32)
 }
 
 /**
@@ -142,29 +138,29 @@ function deriveEventId(event: DomainEvent): string {
  */
 const AUDIT_SAFE_FIELDS: ReadonlySet<string> = new Set([
   // Vendor identifiers (opaque external IDs, not PII)
-  "vendor",
-  "vendorSessionId",
-  "vendorAppointmentId",
-  "vendorClientId",
+  'vendor',
+  'vendorSessionId',
+  'vendorAppointmentId',
+  'vendorClientId',
   // Service / pipeline metadata
-  "serviceId",
-  "stage",
-  "errorCode",
-  "reason",
-  "ageMinutes",
-  "fingerprint",
+  'serviceId',
+  'stage',
+  'errorCode',
+  'reason',
+  'ageMinutes',
+  'fingerprint',
   // Status fields
-  "status",
-  "vendorStatus",
+  'status',
+  'vendorStatus',
   // Compensation context
-  "originalErrorCode",
-  "cancelError",
+  'originalErrorCode',
+  'cancelError',
   // Time fields (already ISO-formatted, no PII)
-  "newStartIso",
-  "occurredAtIso",
+  'newStartIso',
+  'occurredAtIso',
   // Attribution — recursively allow-listed below
-  "attribution",
-]);
+  'attribution',
+])
 
 /**
  * Attribution is already zod-strict in core/schemas.ts (no PII fields by
@@ -173,105 +169,100 @@ const AUDIT_SAFE_FIELDS: ReadonlySet<string> = new Set([
  * stays clean unless explicitly opted in.
  */
 const AUDIT_SAFE_ATTRIBUTION_FIELDS: ReadonlySet<string> = new Set([
-  "gclid",
-  "gbraid",
-  "wbraid",
-  "fbclid",
-  "msclkid",
-  "utmSource",
-  "utmMedium",
-  "utmCampaign",
-  "utmTerm",
-  "utmContent",
-  "referrer",
-  "pageUrl",
-  "pageTitle",
-  "channel",
-  "sessionId",
-  "visitorId",
-  "consentGiven",
-  "capturedAt",
-  "consent",
-]);
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'fbclid',
+  'msclkid',
+  'utmSource',
+  'utmMedium',
+  'utmCampaign',
+  'utmTerm',
+  'utmContent',
+  'referrer',
+  'pageUrl',
+  'pageTitle',
+  'channel',
+  'sessionId',
+  'visitorId',
+  'consentGiven',
+  'capturedAt',
+  'consent',
+])
 
 const AUDIT_SAFE_CONSENT_FIELDS: ReadonlySet<string> = new Set([
-  "adStorage",
-  "analyticsStorage",
-  "adUserData",
-  "adPersonalization",
-  "capturedAt",
-  "source",
+  'adStorage',
+  'analyticsStorage',
+  'adUserData',
+  'adPersonalization',
+  'capturedAt',
+  'source',
   // Consent provenance. Neither field identifies a person: `jurisdiction` is a
   // coarse country or subdivision code declared by the form (never derived
   // from the request IP), and `policyVersions` maps a fixed set of purposes to
   // the version label of the policy text shown, which is the same for every
   // visitor who saw that text. Both are re-validated below so that free text
   // cannot ride into the audit log under these keys.
-  "jurisdiction",
-  "policyVersions",
-]);
+  'jurisdiction',
+  'policyVersions',
+])
 
-function sanitizePolicyVersions(
-  value: unknown,
-): Record<string, string> | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    return undefined;
-  const source = value as Record<string, unknown>;
-  const out: Record<string, string> = {};
+function sanitizePolicyVersions(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const source = value as Record<string, unknown>
+  const out: Record<string, string> = {}
   for (const purpose of CONSENT_POLICY_PURPOSES) {
-    if (!Object.prototype.hasOwnProperty.call(source, purpose)) continue;
-    const parsed = consentPolicyVersionSchema.safeParse(source[purpose]);
-    if (parsed.success) out[purpose] = parsed.data;
+    if (!Object.prototype.hasOwnProperty.call(source, purpose)) continue
+    const parsed = consentPolicyVersionSchema.safeParse(source[purpose])
+    if (parsed.success) out[purpose] = parsed.data
   }
-  return out;
+  return out
 }
 
 function sanitizeConsent(value: unknown): Record<string, unknown> | undefined {
-  if (value === null || typeof value !== "object") return undefined;
-  const out: Record<string, unknown> = {};
+  if (value === null || typeof value !== 'object') return undefined
+  const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (!AUDIT_SAFE_CONSENT_FIELDS.has(k)) continue;
-    if (k === "jurisdiction") {
-      const parsed = consentJurisdictionSchema.safeParse(v);
-      if (parsed.success) out[k] = parsed.data;
-      continue;
+    if (!AUDIT_SAFE_CONSENT_FIELDS.has(k)) continue
+    if (k === 'jurisdiction') {
+      const parsed = consentJurisdictionSchema.safeParse(v)
+      if (parsed.success) out[k] = parsed.data
+      continue
     }
-    if (k === "policyVersions") {
-      const safe = sanitizePolicyVersions(v);
-      if (safe !== undefined) out[k] = safe;
-      continue;
+    if (k === 'policyVersions') {
+      const safe = sanitizePolicyVersions(v)
+      if (safe !== undefined) out[k] = safe
+      continue
     }
-    out[k] = v;
+    out[k] = v
   }
-  return out;
+  return out
 }
 
-function sanitizeAttribution(
-  value: unknown,
-): Record<string, unknown> | undefined {
-  if (value === null || typeof value !== "object") return undefined;
-  const out: Record<string, unknown> = {};
+function sanitizeAttribution(value: unknown): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (k === "consent") {
-      const safe = sanitizeConsent(v);
-      if (safe !== undefined) out[k] = safe;
-      continue;
+    if (k === 'consent') {
+      const safe = sanitizeConsent(v)
+      if (safe !== undefined) out[k] = safe
+      continue
     }
-    if (AUDIT_SAFE_ATTRIBUTION_FIELDS.has(k)) out[k] = v;
+    if (AUDIT_SAFE_ATTRIBUTION_FIELDS.has(k)) out[k] = v
   }
-  return out;
+  return out
 }
 
 function sanitizePayload(event: DomainEvent): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = {}
   for (const [key, val] of Object.entries(event as Record<string, unknown>)) {
-    if (!AUDIT_SAFE_FIELDS.has(key)) continue;
-    if (key === "attribution") {
-      const safe = sanitizeAttribution(val);
-      if (safe !== undefined) out[key] = safe;
-      continue;
+    if (!AUDIT_SAFE_FIELDS.has(key)) continue
+    if (key === 'attribution') {
+      const safe = sanitizeAttribution(val)
+      if (safe !== undefined) out[key] = safe
+      continue
     }
-    out[key] = val;
+    out[key] = val
   }
-  return out;
+  return out
 }

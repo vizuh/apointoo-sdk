@@ -22,7 +22,7 @@
  * explicit `allowlist` option after a deliberate review.
  */
 
-import { ConversionReporterError } from "./reporter.js";
+import { ConversionReporterError } from './reporter.js'
 
 // ── Default allowlist ──────────────────────────────────────────────────────
 // Generic action labels. No condition, no service, no body part. Tenants
@@ -30,24 +30,23 @@ import { ConversionReporterError } from "./reporter.js";
 // decision (and should pass through code review).
 
 export const DEFAULT_CONVERSION_ACTION_ALLOWLIST = [
-  "booking_completed",
-  "booking_confirmed",
-  "appointment_completed",
-  "appointment_confirmed",
-  "appointment_scheduled",
-  "reservation_completed",
-  "reservation_confirmed",
-  "consultation_scheduled",
-  "lead_qualified",
-  "lead_converted",
-] as const;
+  'booking_completed',
+  'booking_confirmed',
+  'appointment_completed',
+  'appointment_confirmed',
+  'appointment_scheduled',
+  'reservation_completed',
+  'reservation_confirmed',
+  'consultation_scheduled',
+  'lead_qualified',
+  'lead_converted',
+] as const
 
-export type DefaultConversionActionName =
-  (typeof DEFAULT_CONVERSION_ACTION_ALLOWLIST)[number];
+export type DefaultConversionActionName = (typeof DEFAULT_CONVERSION_ACTION_ALLOWLIST)[number]
 
 // ── Branded type ───────────────────────────────────────────────────────────
 
-declare const __conversionActionBrand: unique symbol;
+declare const __conversionActionBrand: unique symbol
 
 /**
  * A conversion action name that has been validated against an allowlist.
@@ -56,8 +55,8 @@ declare const __conversionActionBrand: unique symbol;
  * `ConversionUploadInput.conversionAction` call site.
  */
 export type ConversionActionName = string & {
-  readonly [__conversionActionBrand]: true;
-};
+  readonly [__conversionActionBrand]: true
+}
 
 // ── Validator ──────────────────────────────────────────────────────────────
 
@@ -66,7 +65,7 @@ export type ConversionActionName = string & {
  * letters, digits and underscores; starts with a letter; length 3-50.
  * `defineConversionAction()` and `checkConversionActionName()` share it.
  */
-export const CONVERSION_ACTION_NAME_PATTERN = /^[a-z][a-z0-9_]{2,49}$/;
+export const CONVERSION_ACTION_NAME_PATTERN = /^[a-z][a-z0-9_]{2,49}$/
 
 /**
  * Validate a conversion action name at config time and return a branded
@@ -84,37 +83,37 @@ export function defineConversionAction(
   name: string,
   opts?: { allowlist?: readonly string[] },
 ): ConversionActionName {
-  const allowlist = opts?.allowlist ?? DEFAULT_CONVERSION_ACTION_ALLOWLIST;
+  const allowlist = opts?.allowlist ?? DEFAULT_CONVERSION_ACTION_ALLOWLIST
 
-  if (typeof name !== "string" || name.length === 0) {
+  if (typeof name !== 'string' || name.length === 0) {
     throw new ConversionReporterError(
-      "CONFIG_INVALID",
-      "conversion action name must be a non-empty string",
-    );
+      'CONFIG_INVALID',
+      'conversion action name must be a non-empty string',
+    )
   }
 
   if (!CONVERSION_ACTION_NAME_PATTERN.test(name)) {
     throw new ConversionReporterError(
-      "CONFIG_INVALID",
+      'CONFIG_INVALID',
       `conversion action name '${name}' does not match the required pattern ` +
         `(lowercase letters, digits, underscores; 3-50 chars; starts with a letter)`,
-    );
+    )
   }
 
   if (!allowlist.includes(name)) {
     throw new ConversionReporterError(
-      "CONFIG_INVALID",
+      'CONFIG_INVALID',
       `conversion action name '${name}' is not in the allowlist. ` +
-        `Default allowlist: ${DEFAULT_CONVERSION_ACTION_ALLOWLIST.join(", ")}. ` +
+        `Default allowlist: ${DEFAULT_CONVERSION_ACTION_ALLOWLIST.join(', ')}. ` +
         `Reason: action names get logged to Google Ads attached to the gclid; ` +
         `service-type or condition-revealing names create a HIPAA exposure ` +
         `even though the payload itself carries no PHI. To use a different ` +
         `name, pass it explicitly via the \`allowlist\` option after a ` +
         `deliberate review.`,
-    );
+    )
   }
 
-  return name as ConversionActionName;
+  return name as ConversionActionName
 }
 
 // ── Screening externally sourced names ─────────────────────────────────────
@@ -140,110 +139,110 @@ export function defineConversionAction(
  */
 export const HEALTH_TERM_DENYLIST: readonly string[] = [
   // Procedures and treatments
-  "abortion",
-  "biopsy",
-  "botox",
-  "braces",
-  "chemotherapy",
-  "colonoscopy",
-  "detox",
-  "dialysis",
-  "facelift",
-  "filler",
-  "hair removal",
-  "hair transplant",
-  "implant",
-  "injectable",
-  "ivf",
-  "liposuction",
-  "mammogram",
-  "rehab",
-  "rhinoplasty",
-  "root canal",
-  "surgery",
-  "surgical",
-  "therapy",
-  "transplant",
-  "ultrasound",
-  "vaccination",
-  "vaccine",
-  "vasectomy",
-  "weight loss",
+  'abortion',
+  'biopsy',
+  'botox',
+  'braces',
+  'chemotherapy',
+  'colonoscopy',
+  'detox',
+  'dialysis',
+  'facelift',
+  'filler',
+  'hair removal',
+  'hair transplant',
+  'implant',
+  'injectable',
+  'ivf',
+  'liposuction',
+  'mammogram',
+  'rehab',
+  'rhinoplasty',
+  'root canal',
+  'surgery',
+  'surgical',
+  'therapy',
+  'transplant',
+  'ultrasound',
+  'vaccination',
+  'vaccine',
+  'vasectomy',
+  'weight loss',
   // Conditions and symptoms
-  "acne",
-  "addiction",
-  "adhd",
-  "allergy",
-  "anxiety",
-  "arthritis",
-  "asthma",
-  "autism",
-  "cancer",
-  "dementia",
-  "depression",
-  "diabetes",
-  "eczema",
-  "fertility",
-  "hiv",
-  "infertility",
-  "menopause",
-  "mental health",
-  "migraine",
-  "obesity",
-  "pain",
-  "pregnancy",
-  "pregnant",
-  "psoriasis",
-  "std",
-  "sti",
+  'acne',
+  'addiction',
+  'adhd',
+  'allergy',
+  'anxiety',
+  'arthritis',
+  'asthma',
+  'autism',
+  'cancer',
+  'dementia',
+  'depression',
+  'diabetes',
+  'eczema',
+  'fertility',
+  'hiv',
+  'infertility',
+  'menopause',
+  'mental health',
+  'migraine',
+  'obesity',
+  'pain',
+  'pregnancy',
+  'pregnant',
+  'psoriasis',
+  'std',
+  'sti',
   // Specialties
-  "cardiology",
-  "chiropractic",
-  "dental",
-  "dentist",
-  "dentistry",
-  "dermatology",
-  "gynecology",
-  "neurology",
-  "oncology",
-  "orthodontic",
-  "orthopedic",
-  "pediatric",
-  "physiotherapy",
-  "podiatry",
-  "psychiatry",
-  "psychology",
-  "psychotherapy",
-  "urology",
+  'cardiology',
+  'chiropractic',
+  'dental',
+  'dentist',
+  'dentistry',
+  'dermatology',
+  'gynecology',
+  'neurology',
+  'oncology',
+  'orthodontic',
+  'orthopedic',
+  'pediatric',
+  'physiotherapy',
+  'podiatry',
+  'psychiatry',
+  'psychology',
+  'psychotherapy',
+  'urology',
   // Medication classes
-  "antidepressant",
-  "insulin",
-  "opioid",
-  "semaglutide",
-  "testosterone",
-];
+  'antidepressant',
+  'insulin',
+  'opioid',
+  'semaglutide',
+  'testosterone',
+]
 
 /** Why `checkConversionActionName()` rejected a name. */
 export type ConversionActionNameRejection =
   /** Not a string, or nothing left once separators are removed. */
-  | "empty"
+  | 'empty'
   /** Failed the pattern check selected by the `pattern` option. */
-  | "pattern"
+  | 'pattern'
   /** Contains a denylisted term; see `term` on the result. */
-  | "health_term";
+  | 'health_term'
 
 export type ConversionActionNameCheck =
   | { ok: true }
-  | { ok: false; reason: ConversionActionNameRejection; term?: string };
+  | { ok: false; reason: ConversionActionNameRejection; term?: string }
 
 export interface CheckConversionActionNameOptions {
   /**
    * Replaces `HEALTH_TERM_DENYLIST` entirely. Pass `[]` to turn the term
    * screen off.
    */
-  denylist?: readonly string[];
+  denylist?: readonly string[]
   /** Terms screened in addition to the active denylist. */
-  extraTerms?: readonly string[];
+  extraTerms?: readonly string[]
   /**
    * How `CONVERSION_ACTION_NAME_PATTERN` applies:
    *
@@ -257,15 +256,15 @@ export interface CheckConversionActionNameOptions {
    *     `defineConversionAction()` requires.
    *   - `'off'`: only the term screen runs.
    */
-  pattern?: "normalized" | "strict" | "off";
+  pattern?: 'normalized' | 'strict' | 'off'
 }
 
-const COMBINING_MARKS = /\p{M}+/gu;
-const NON_ASCII = /[^\p{ASCII}]/u;
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const COMBINING_MARKS = /\p{M}+/gu
+const NON_ASCII = /[^\p{ASCII}]/u
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u
 
 function foldAccents(value: string): string {
-  return value.normalize("NFKD").replace(COMBINING_MARKS, "");
+  return value.normalize('NFKD').replace(COMBINING_MARKS, '')
 }
 
 /**
@@ -278,24 +277,22 @@ function foldAccents(value: string): string {
  */
 export function normalizeConversionActionName(name: string): string {
   return foldAccents(name)
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
 }
 
 /** Tokens used for term matching; also splits letter/digit runs. */
 function screeningTokens(value: string): string[] {
-  const normalized = normalizeConversionActionName(value);
-  if (normalized.length === 0) return [];
-  return normalized
-    .split("_")
-    .flatMap((token) => token.match(/[a-z]+|[0-9]+/g) ?? []);
+  const normalized = normalizeConversionActionName(value)
+  if (normalized.length === 0) return []
+  return normalized.split('_').flatMap((token) => token.match(/[a-z]+|[0-9]+/g) ?? [])
 }
 
 function tokenMatches(token: string, term: string): boolean {
-  return token === term || token === `${term}s` || token === `${term}es`;
+  return token === term || token === `${term}s` || token === `${term}es`
 }
 
 function findDeniedTerm(
@@ -303,31 +300,26 @@ function findDeniedTerm(
   terms: readonly string[],
 ): string | undefined {
   for (const term of terms) {
-    if (typeof term !== "string") continue;
-    const termTokens = screeningTokens(term);
-    if (termTokens.length === 0) continue;
+    if (typeof term !== 'string') continue
+    const termTokens = screeningTokens(term)
+    if (termTokens.length === 0) continue
 
     // A multi-word term also matches when written as one word.
-    const joined = termTokens.join("");
-    if (
-      termTokens.length > 1 &&
-      nameTokens.some((token) => tokenMatches(token, joined))
-    ) {
-      return term;
+    const joined = termTokens.join('')
+    if (termTokens.length > 1 && nameTokens.some((token) => tokenMatches(token, joined))) {
+      return term
     }
 
-    const last = termTokens.length - 1;
+    const last = termTokens.length - 1
     for (let start = 0; start + last < nameTokens.length; start++) {
       const hit = termTokens.every((termToken, offset) => {
-        const token = nameTokens[start + offset] as string;
-        return offset === last
-          ? tokenMatches(token, termToken)
-          : token === termToken;
-      });
-      if (hit) return term;
+        const token = nameTokens[start + offset] as string
+        return offset === last ? tokenMatches(token, termToken) : token === termToken
+      })
+      if (hit) return term
     }
   }
-  return undefined;
+  return undefined
 }
 
 /**
@@ -360,34 +352,26 @@ export function checkConversionActionName(
   name: string,
   opts?: CheckConversionActionNameOptions,
 ): ConversionActionNameCheck {
-  if (typeof name !== "string" || !LETTER_OR_DIGIT.test(name)) {
-    return { ok: false, reason: "empty" };
+  if (typeof name !== 'string' || !LETTER_OR_DIGIT.test(name)) {
+    return { ok: false, reason: 'empty' }
   }
 
-  const terms = [
-    ...(opts?.denylist ?? HEALTH_TERM_DENYLIST),
-    ...(opts?.extraTerms ?? []),
-  ];
-  const term = findDeniedTerm(screeningTokens(name), terms);
+  const terms = [...(opts?.denylist ?? HEALTH_TERM_DENYLIST), ...(opts?.extraTerms ?? [])]
+  const term = findDeniedTerm(screeningTokens(name), terms)
   if (term !== undefined) {
-    return { ok: false, reason: "health_term", term };
+    return { ok: false, reason: 'health_term', term }
   }
 
-  const mode = opts?.pattern ?? "normalized";
-  if (mode === "off") return { ok: true };
+  const mode = opts?.pattern ?? 'normalized'
+  if (mode === 'off') return { ok: true }
 
-  if (CONVERSION_ACTION_NAME_PATTERN.test(name)) return { ok: true };
-  if (mode === "strict") return { ok: false, reason: "pattern" };
+  if (CONVERSION_ACTION_NAME_PATTERN.test(name)) return { ok: true }
+  if (mode === 'strict') return { ok: false, reason: 'pattern' }
 
-  const folded = foldAccents(name);
-  const screenable = ![...folded].some(
-    (char) => NON_ASCII.test(char) && LETTER_OR_DIGIT.test(char),
-  );
-  if (
-    screenable &&
-    CONVERSION_ACTION_NAME_PATTERN.test(normalizeConversionActionName(name))
-  ) {
-    return { ok: true };
+  const folded = foldAccents(name)
+  const screenable = ![...folded].some((char) => NON_ASCII.test(char) && LETTER_OR_DIGIT.test(char))
+  if (screenable && CONVERSION_ACTION_NAME_PATTERN.test(normalizeConversionActionName(name))) {
+    return { ok: true }
   }
-  return { ok: false, reason: "pattern" };
+  return { ok: false, reason: 'pattern' }
 }
