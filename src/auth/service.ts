@@ -8,6 +8,7 @@ import {
   verifyAccessTokenDetailed,
 } from './jwt.js'
 import { hashPassword, verifyPassword } from './password.js'
+import { refreshTokenIssuedAt, revokedByWatermark } from './revocation.js'
 import type { RefreshTokenStore, UsersStore } from './stores.js'
 import {
   type AccessClaims,
@@ -335,6 +336,17 @@ export class AuthService {
       await this.refreshTokens.revokeFamily(stored.family)
       throw new AuthError('ACCOUNT_SUSPENDED', 'account suspended; contact support')
     }
+    // Bulk revocation watermark: a row minted at or before
+    // `user.sessionsRevokedAt` is dead even if its own `revokedAt` has not
+    // been written yet (or was written inside the reuse grace window). Users
+    // without a watermark skip this entirely.
+    if (
+      user.sessionsRevokedAt !== undefined &&
+      revokedByWatermark(refreshTokenIssuedAt(stored, this.refreshTtl), user.sessionsRevokedAt)
+    ) {
+      await this.refreshTokens.revokeFamily(stored.family)
+      throw new AuthError('SESSION_REVOKED', 'session revoked; sign in again')
+    }
     return user
   }
 
@@ -367,6 +379,7 @@ export class AuthService {
       tokenHash: sha256(rawRefresh),
       family,
       revokedAt: null,
+      createdAt: new Date(),
       lastUsedAt: new Date(),
       expiresAt: refreshExpiresAt,
       ...(ctx?.ip !== undefined && { ip: ctx.ip }),

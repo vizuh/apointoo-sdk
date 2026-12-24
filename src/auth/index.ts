@@ -14,6 +14,7 @@ export {
   verifyAccessTokenDetailed,
   type VerifiedAccessToken,
 } from './jwt.js'
+export { refreshTokenIssuedAt, revokedByWatermark } from './revocation.js'
 export type { RefreshTokenStore, UsersStore } from './stores.js'
 export { isAuthError, isAuthErrorCode } from './guards.js'
 export {
