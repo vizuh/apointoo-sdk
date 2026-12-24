@@ -34,6 +34,7 @@
     "./adapters/dedup/memory": "./dist/adapters/dedup/memory.js",
     "./adapters/manifests": "./dist/adapters/manifest-registry.js",
     "./auth": "./dist/auth/index.js",
+    "./auth/testing": "./dist/auth/testing.js",
     "./server": "./dist/server/index.js"
   },
   "files": [
