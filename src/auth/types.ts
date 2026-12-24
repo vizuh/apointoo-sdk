@@ -23,6 +23,13 @@ export interface User {
   status?: UserStatus
   /** Populated when `status` transitions to `'suspended'`. */
   suspendedAt?: Date
+  /**
+   * Bulk session revocation watermark. Every refresh session minted at or
+   * before this instant is revoked: `AuthService.refresh` refuses it with
+   * `SESSION_REVOKED`. Absent = no bulk revocation has happened. Consumers
+   * stamp it through their own store (write it before revoking the rows).
+   */
+  sessionsRevokedAt?: Date
   permissions?: string[]
   createdAt: Date
   updatedAt: Date
@@ -42,6 +49,12 @@ export interface RefreshToken {
   tokenHash: string
   family: string
   revokedAt: Date | null
+  /**
+   * When this row was minted. Set by `AuthService` on every insert. Absent on
+   * rows stored before the field existed and on stores that do not persist
+   * it; readers then fall back to `expiresAt` minus the refresh lifetime.
+   */
+  createdAt?: Date
   lastUsedAt: Date
   expiresAt: Date
   ip?: string
@@ -78,6 +91,7 @@ export type AuthErrorCode =
   | 'EMAIL_TAKEN'
   | 'FORBIDDEN'
   | 'ACCOUNT_SUSPENDED'
+  | 'SESSION_REVOKED'
   | 'BOOTSTRAP_NOT_ALLOWED'
   | 'INVALID_PASSWORD'
 
