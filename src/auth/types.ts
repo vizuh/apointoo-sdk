@@ -83,19 +83,26 @@ export interface RequestContext {
   userAgent?: string
 }
 
-export type AuthErrorCode =
-  | 'INVALID_CREDENTIALS'
-  | 'INVALID_TOKEN'
-  | 'EXPIRED_TOKEN'
-  | 'INVALID_REFRESH'
-  | 'EXPIRED_REFRESH'
-  | 'REUSED_REFRESH'
-  | 'USER_GONE'
-  | 'EMAIL_TAKEN'
-  | 'FORBIDDEN'
-  | 'ACCOUNT_SUSPENDED'
-  | 'BOOTSTRAP_NOT_ALLOWED'
-  | 'INVALID_PASSWORD'
+/**
+ * Every code an `AuthError` can carry, as a runtime value. `AuthErrorCode` is
+ * derived from this tuple so the type and the runtime list cannot drift.
+ */
+export const AUTH_ERROR_CODES = [
+  'INVALID_CREDENTIALS',
+  'INVALID_TOKEN',
+  'EXPIRED_TOKEN',
+  'INVALID_REFRESH',
+  'EXPIRED_REFRESH',
+  'REUSED_REFRESH',
+  'USER_GONE',
+  'EMAIL_TAKEN',
+  'FORBIDDEN',
+  'ACCOUNT_SUSPENDED',
+  'BOOTSTRAP_NOT_ALLOWED',
+  'INVALID_PASSWORD',
+] as const
+
+export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number]
 
 export class AuthError extends Error {
   readonly code: AuthErrorCode
