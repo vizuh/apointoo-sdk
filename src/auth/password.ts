@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+
 import { hash, verify, type Algorithm } from '@node-rs/argon2'
 
 import { AuthError } from './types.js'
@@ -57,5 +59,39 @@ export async function verifyPassword(plain: string, stored: string): Promise<boo
     return await verify(stored, plain, PARAMS)
   } catch {
     return false
+  }
+}
+
+// Hash of a random secret that is never kept, so no password can match it.
+// Computed once per process on first use, with the same parameters as real
+// hashes so a verify against it costs the same as a verify against a stored one.
+let dummyHash: Promise<string> | undefined
+
+function getDummyHash(): Promise<string> {
+  if (!dummyHash) {
+    const pending = hash(randomBytes(32).toString('base64url'), PARAMS)
+    // Handle the rejection here so it can never surface as an unhandled
+    // rejection, and forget the failed attempt so the next call retries.
+    pending.catch(() => {
+      if (dummyHash === pending) dummyHash = undefined
+    })
+    dummyHash = pending
+  }
+  return dummyHash
+}
+
+/**
+ * Timing cover for a login whose email has no account: spends one argon2id
+ * verify on the submitted password, like a wrong password for a real account
+ * does, so response time does not reveal which emails are registered.
+ *
+ * The result carries no information and is discarded. Never throws: if the
+ * dummy hash or the verify fails, only the timing cover is lost.
+ */
+export async function verifyAgainstDummyHash(plain: string): Promise<void> {
+  try {
+    await verify(await getDummyHash(), plain, PARAMS)
+  } catch {
+    // Ignored on purpose, see above.
   }
 }
