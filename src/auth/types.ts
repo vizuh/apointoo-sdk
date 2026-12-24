@@ -24,6 +24,13 @@ export interface User {
   /** Populated when `status` transitions to `'suspended'`. */
   suspendedAt?: Date
   permissions?: string[]
+  /**
+   * Whether the user has completed MFA enrollment. Optional: absent means the
+   * consumer does not track MFA for this user. The SDK only copies the value
+   * into the access token as a hint (see `AccessClaims.mfaEnrolled`). It never
+   * enrolls, challenges or verifies a second factor; the consumer owns that.
+   */
+  mfaEnrolled?: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -53,6 +60,15 @@ export interface AccessClaims {
   /** Tenant access scope, mirrors `User.authorizedTenants`. `['*']` = cross-tenant. */
   tids: string[]
   role: Role
+  /**
+   * Optional MFA enrollment hint, mirrors `User.mfaEnrolled` at mint time.
+   * Present only when the user record defines it, so tokens minted for users
+   * without the field are unchanged. Route layers can read it to steer a user
+   * toward enrollment or gate sensitive routes. It is a hint, not proof that a
+   * second factor was presented for this session: the consumer owns MFA
+   * enrollment and verification.
+   */
+  mfaEnrolled?: boolean
 }
 
 export interface TokenPair {
