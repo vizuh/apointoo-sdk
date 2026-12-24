@@ -11,20 +11,27 @@ export type {
   ConversionUploadInput,
   ConversionUploadResult,
   ConversionReporterErrorCode,
-} from './reporter.js'
+} from "./reporter.js";
 
 export {
   ConversionReporterError,
   isConversionReporterError,
   validateConversionInput,
-} from './reporter.js'
+} from "./reporter.js";
 
 export type {
+  CheckConversionActionNameOptions,
   ConversionActionName,
+  ConversionActionNameCheck,
+  ConversionActionNameRejection,
   DefaultConversionActionName,
-} from './action-names.js'
+} from "./action-names.js";
 
 export {
+  CONVERSION_ACTION_NAME_PATTERN,
   DEFAULT_CONVERSION_ACTION_ALLOWLIST,
+  HEALTH_TERM_DENYLIST,
+  checkConversionActionName,
   defineConversionAction,
-} from './action-names.js'
+  normalizeConversionActionName,
+} from "./action-names.js";
