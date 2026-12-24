@@ -43,5 +43,20 @@ export interface RefreshTokenStore {
    * until they implement this — never a crash.
    */
   hasActiveInFamily(family: string): Promise<boolean>
+  /**
+   * Revoke every not-yet-revoked token the user holds, across all families
+   * and sessions, and resolve with how many tokens this call revoked (0 when
+   * the user has none, or the id is unknown). Idempotent: a second call
+   * resolves with 0.
+   *
+   * OPTIONAL so that stores written before it existed keep compiling and
+   * running. Callers feature-detect it
+   * (`typeof store.revokeAllForUser === 'function'`):
+   * `AuthService.revokeAllSessions` throws when it is missing, and
+   * `AuthService.changePassword` reports `sessionsRevoked: null`. Implement it
+   * in any store that backs password changes, password resets or account
+   * lockouts, otherwise old sessions outlive the credential change.
+   */
+  revokeAllForUser?(userId: string): Promise<number>
   touch(id: string): Promise<void>
 }
