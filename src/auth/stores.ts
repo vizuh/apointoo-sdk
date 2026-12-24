@@ -5,6 +5,12 @@ export interface UsersStore {
   findById(id: string): Promise<User | null>
   /** Used by `AuthService.provisionFirstAdmin` to enforce the zero-platform-admin bootstrap guard. */
   firstByRole(role: Role): Promise<User | null>
+  /**
+   * Must reject (throw) when a user with the same email already exists, and
+   * must do so atomically: `AuthService` checks `findByEmail` before it
+   * inserts, but two concurrent signups can both pass that check. A unique
+   * index on the normalised email is the usual way.
+   */
   insert(user: Omit<User, 'id' | 'createdAt' | 'updatedAt'>): Promise<User>
   updatePassword(id: string, passwordHash: string): Promise<void>
   /**

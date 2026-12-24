@@ -37,6 +37,14 @@ const DEFAULT_REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60
  */
 export const REFRESH_REUSE_GRACE_MS = 60_000
 
+/**
+ * Waits between re-checks after a lost rotation claim, while the winner of a
+ * concurrent rotation may still be inserting its successor. Their sum (375 ms)
+ * is how long a refresh that lost its claim to a real revocation is delayed
+ * before it is refused.
+ */
+const LOST_CLAIM_RECHECK_DELAYS_MS = [25, 50, 100, 200] as const
+
 export interface AuthServiceConfig {
   jwtSecret: Uint8Array
   /**
@@ -338,7 +346,7 @@ export class AuthService {
       // else keeps the full theft response: revoke entire family.
       if (await this.isBenignLateRace(stored)) {
         const user = await this.requireActiveUser(stored)
-        return this.mintPair(user, stored.family, ctx, stored.sessionId)
+        return this.mintForRefresh(user, stored, ctx)
       }
       await this.refreshTokens.revokeFamily(stored.family)
       throw new AuthError('REUSED_REFRESH', 'refresh token reused; family revoked')
@@ -363,14 +371,44 @@ export class AuthService {
       // a bulk sweep leaves none, and minting there would resurrect a revoked
       // session. Re-read the row and hold it to the same rule as the
       // already-revoked path: only a benign late race gets a sibling pair
-      // (ADR-022), anything else gets the full theft response.
+      // (ADR-022). Otherwise refuse, but do NOT revoke the family here: if a
+      // revocation took the row, the revoker already revoked what it meant
+      // to; if it was a rotation whose winner is slower than the wait below,
+      // revoking the family would also kill the winner's new session and
+      // sign out a legitimate user.
       const current = await this.refreshTokens.findByHash(tokenHash)
       if (!current || !(await this.isBenignLostClaim(current))) {
-        await this.refreshTokens.revokeFamily(stored.family)
-        throw new AuthError('REUSED_REFRESH', 'refresh token reused; family revoked')
+        throw new AuthError('REUSED_REFRESH', 'refresh token is no longer active')
       }
     }
-    return this.mintPair(user, stored.family, ctx, stored.sessionId)
+    return this.mintForRefresh(user, stored, ctx)
+  }
+
+  /**
+   * Mint for a refresh, then re-check the revocation watermark. The check in
+   * `requireActiveUser` runs before the mint, so a refresh that read the user
+   * just before a watermark was written could otherwise insert a live row
+   * after the revoker's sweep had finished. Re-reading the user after the
+   * insert closes that window, provided the revoker writes the watermark
+   * before it revokes rows: either this read sees the watermark, or the
+   * sweep that follows the watermark sees the new row. Costs one extra
+   * `findById` per refresh.
+   */
+  private async mintForRefresh(
+    user: User,
+    stored: RefreshToken,
+    ctx: RequestContext | undefined,
+  ): Promise<TokenPair> {
+    const pair = await this.mintPair(user, stored.family, ctx, stored.sessionId)
+    const fresh = await this.users.findById(stored.userId)
+    if (
+      fresh?.sessionsRevokedAt !== undefined &&
+      revokedByWatermark(refreshTokenIssuedAt(stored, this.refreshTtl), fresh.sessionsRevokedAt)
+    ) {
+      await this.refreshTokens.revokeFamily(stored.family)
+      throw new AuthError('SESSION_REVOKED', 'session revoked; sign in again')
+    }
+    return pair
   }
 
   /**
@@ -400,7 +438,7 @@ export class AuthService {
    */
   private async isBenignLostClaim(current: RefreshToken): Promise<boolean> {
     if (await this.isBenignLateRace(current)) return true
-    for (const delayMs of [25, 50, 100, 200]) {
+    for (const delayMs of LOST_CLAIM_RECHECK_DELAYS_MS) {
       await new Promise((resolve) => setTimeout(resolve, delayMs))
       if (await this.isBenignLateRace(current)) return true
     }

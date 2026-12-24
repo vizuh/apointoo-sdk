@@ -47,10 +47,10 @@ export interface RefreshToken {
   sessionId: string
   userId: string
   /**
-   * Snapshot of the user's `authorizedTenants` at token mint time. Stored on
-   * the refresh row so future access-token issues reuse the original scope —
-   * if the user's tenant access is later revoked, those changes only take
-   * effect at next login (when a fresh refresh-token family is established).
+   * Snapshot of the user's `authorizedTenants` when this row was minted.
+   * Informational only: `AuthService.refresh` reads the scope and role from
+   * the live user record on every rotation, so a scope change takes effect
+   * at the next refresh, not at the next login.
    */
   authorizedTenants: string[]
   tokenHash: string

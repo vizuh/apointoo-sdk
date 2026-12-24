@@ -16,9 +16,9 @@ It provides:
 It does not provide any of the following. The consumer owns them:
 
 - **No HTTP layer.** There are no routes, cookies, headers, CSRF handling, or rate limiting. `AuthService` takes and returns plain values.
-- **No MFA.** A correct password (or a call to `loginExternal`) is the only factor the module knows about.
+- **No MFA.** A correct password (or a call to `loginExternal` or `issueSession`) is the only factor the module knows about. The optional `mfaEnrolled` claim is a hint the consumer sets on the user record; the module never checks a second factor.
 - **No email verification.** `signup` stores whatever address it is given after trimming and lowercasing it. It does not validate the address format and never sends mail.
-- **No password reset or password change flow.** `UsersStore.updatePassword` exists on the store contract, but `AuthService` never calls it. A consumer that builds a reset flow calls `hashPassword` and the store itself, and decides whether to revoke existing sessions.
+- **No password reset flow.** `AuthService.changePassword` covers a signed-in user who knows the current password (see [Sessions and passwords](#sessions-and-passwords)). A reset flow for a user who has forgotten it (tokens, email) is the consumer's: call `hashPassword` and `UsersStore.updatePassword`, then `revokeAllSessions`.
 - **No suspension API.** `AuthService` reads `User.status` but never writes it. The consumer calls `UsersStore.updateStatus`.
 - **No audit logging.** The service emits no events. Record logins, refreshes, and failures in your route layer.
 - **No permission checks.** `User.permissions` is stored when passed to `provisionUser`, but it is not included in the access token and is never evaluated by the module.
@@ -230,8 +230,10 @@ interface TokenPair {
 4. **User check.** The user is loaded by `userId`. If the user no longer exists, throw `USER_GONE` (nothing is revoked). If the user is suspended, revoke the whole family and throw `ACCOUNT_SUSPENDED`.
 5. **Rotation claim.** Call `revokeIfActive(id)`.
    - `true`: this request won the rotation. Mint the successor pair in the same family with the same session id.
-   - `false` and the store implements `hasActiveInFamily`: another request holding the same token won the rotation between this request's read and its claim. This is a concurrent race by construction, so a sibling pair is minted in the same family. The grace window timer is not consulted on this path.
+   - `false` and the store implements `hasActiveInFamily`: the row was revoked between this request's read and its claim, either by another request rotating the same token or by a revocation (logout, per-user revoke, bulk sweep). The row is re-read and held to the same test as rule 2. Because a rotation's winner revokes the old row before it inserts the successor, the test is repeated for up to about 375 ms. If a live successor appears, a sibling pair is minted. If not, `REUSED_REFRESH` is thrown and nothing further is revoked.
    - `false` and the store does not implement `hasActiveInFamily`: revoke the whole family and throw `REUSED_REFRESH`.
+
+6. **Revocation watermark.** If the user has `sessionsRevokedAt` set and the presented row was minted at or before it, the family is revoked and `SESSION_REVOKED` is thrown. This is checked with the user in rule 4 and again after the new row is inserted, so a watermark written while the refresh was in flight still ends the session. See [Sessions and passwords](#sessions-and-passwords).
 
 Things that follow from these rules:
 
@@ -323,6 +325,24 @@ Apart from the missing password check it behaves like `login`:
 
 The stored password hash is not read.
 
+## Sessions and passwords
+
+**`issueSession({ userId }, ctx?)`** mints a new session for a user id the caller has already fully authenticated in its own flow, for example after a second-factor challenge or after resolving a linked provider subject id. It performs no authentication. An unknown id throws `INVALID_CREDENTIALS`, a suspended user `ACCOUNT_SUSPENDED`.
+
+**`revokeAllSessions(userId)`** revokes every refresh token of one user and returns how many were revoked. It needs the optional store method `RefreshTokenStore.revokeAllForUser(userId): Promise<number>` and throws a plain `Error` when the store does not implement it, because doing nothing silently would be a security bug.
+
+**`changePassword({ userId, currentPassword, newPassword })`** validates the new password, loads the user, verifies the current password, stores the new hash and then revokes all of the user's sessions, including the caller's. It returns `{ sessionsRevoked }`, which is `null` when the store has no `revokeAllForUser`: the password changed but old sessions are still live. The route signs the caller back in afterwards and owns audit events, rate limits and any step-up check.
+
+**Bulk revocation watermark.** Set `User.sessionsRevokedAt` through your own store to end every refresh session of that user minted at or before that instant; `refresh` then throws `SESSION_REVOKED`. Write the watermark first and revoke the refresh rows second: that order is what makes the check race-free. `RefreshToken.createdAt` is stamped on every mint and your store should persist and return it; rows without it fall back to `expiresAt` minus the configured refresh lifetime. The helpers `revokedByWatermark` and `refreshTokenIssuedAt` are exported. The watermark covers refresh only. To also refuse access tokens issued before it, compare `issuedAt` from `verifyAccessDetailed` in your route.
+
+**`verifyAccessDetailed(token)`** returns `{ claims, issuedAt, expiresAt }` from one signature verification. `verifyAccess` is unchanged.
+
+**`isAuthError(err)`** recognises an `AuthError` by its name and a known code instead of `instanceof`, which fails when the error crosses separately compiled bundles. `AUTH_ERROR_CODES` lists every code.
+
+**`@vizuh/apointoo-sdk/auth/password-policy`** exports `MIN_PASSWORD_LENGTH`, `MAX_PASSWORD_LENGTH` and `validatePassword` without loading the native argon2 module, for use in browser code.
+
+To check a custom store against these rules, see [Verifying a custom store](./auth-store-contract.md).
+
 ## Errors
 
 Every failure below is an `AuthError` with `name === 'AuthError'` and a `code` property. Branch on `code`, not on `message`.
@@ -342,14 +362,15 @@ try {
 
 | Code                    | Thrown by                                                                                           | When                                                                                                                                                            |
 | ----------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_CREDENTIALS`   | `login`, `loginExternal`                                                                            | The email is unknown, or (for `login`) the password does not match. The two cases are deliberately indistinguishable by code.                                   |
+| `INVALID_CREDENTIALS`   | `login`, `loginExternal`, `issueSession`, `changePassword`                                          | The email or user id is unknown, or the password does not match. The cases are deliberately indistinguishable by code.                                          |
 | `ACCOUNT_SUSPENDED`     | `login`, `loginExternal`, `refresh`                                                                 | The user's status is `'suspended'`. `login` only reaches this after a correct password. `refresh` also revokes the family.                                      |
 | `INVALID_TOKEN`         | `verifyAccess`, `verifyAccessToken`                                                                 | The access token is malformed, has a bad signature, the wrong issuer or algorithm, or claims that fail validation (`sub`, `tids`, `role`).                      |
 | `EXPIRED_TOKEN`         | `verifyAccess`, `verifyAccessToken`                                                                 | The access token is otherwise acceptable but past its `exp`.                                                                                                    |
 | `INVALID_REFRESH`       | `refresh`                                                                                           | No stored row matches the refresh token.                                                                                                                        |
 | `EXPIRED_REFRESH`       | `refresh`                                                                                           | The refresh token is not revoked but is past `expiresAt`.                                                                                                       |
-| `REUSED_REFRESH`        | `refresh`                                                                                           | A revoked refresh token was presented outside the grace rules, or a rotation race was lost on a store without `hasActiveInFamily`. The family is revoked first. |
-| `USER_GONE`             | `refresh`                                                                                           | The refresh token is valid but `UsersStore.findById` returned `null`.                                                                                           |
+| `REUSED_REFRESH`        | `refresh`                                                                                           | A revoked refresh token was presented outside the grace rules (the family is revoked first), a rotation race was lost on a store without `hasActiveInFamily` (same), or a rotation claim was lost and no live successor appeared (nothing further is revoked). |
+| `SESSION_REVOKED`       | `refresh`                                                                                           | The session was minted at or before the user's `sessionsRevokedAt`. The family is revoked first. |
+| `USER_GONE`             | `refresh`, `changePassword`                                                                         | `UsersStore.findById` returned `null` for the user.                                                                                                             |
 | `EMAIL_TAKEN`           | `signup`, `provisionUser`, `provisionFirstAdmin`                                                    | A user with the normalized email already exists.                                                                                                                |
 | `FORBIDDEN`             | `provisionUser`                                                                                     | The caller's claims are not `platform_admin`, or `authorizedTenants` is not a non-empty array.                                                                  |
 | `BOOTSTRAP_NOT_ALLOWED` | `provisionFirstAdmin`                                                                               | A `platform_admin` already exists.                                                                                                                              |
@@ -410,7 +431,7 @@ The module is honest with its caller and leaves the HTTP surface to you. Before 
 
 - [ ] The public signup route does not forward `EMAIL_TAKEN`. Return the same response body and status for a new and an existing address, and log the real code on the server only.
 - [ ] The signup route does comparable work on both branches. `signup` throws `EMAIL_TAKEN` before it hashes anything, so the duplicate path returns much faster than the success path unless the route compensates (for example by hashing a throwaway password).
-- [ ] The login route returns one generic message for `INVALID_CREDENTIALS`. Note that `login` returns immediately for an unknown email and only runs argon2 for a known one, so response time can still distinguish the two; rate limiting and equalizing work in the route are the consumer's responsibility.
+- [ ] The login route returns one generic message for `INVALID_CREDENTIALS`. `login` runs one argon2id verify for an unknown email as well as for a wrong password, so do not add a second dummy verify in the route: that would make unknown emails slower instead. The verify counts are equal; exact durations are not guaranteed, so keep rate limiting in the route.
 - [ ] `ACCOUNT_SUSPENDED` from `login` is safe to show, because it is only reached with the correct password. `ACCOUNT_SUSPENDED` from `loginExternal` is reached without one, so decide whether your provider flow should surface it.
 - [ ] `EMAIL_TAKEN` from `provisionUser` and `provisionFirstAdmin` can be shown as is. Those callers are already privileged.
 
@@ -423,7 +444,7 @@ The module is honest with its caller and leaves the HTTP surface to you. Before 
 
 **Refresh and logout**
 
-- [ ] `REUSED_REFRESH`, `INVALID_REFRESH`, `EXPIRED_REFRESH`, `USER_GONE`, and `ACCOUNT_SUSPENDED` from `refresh` all clear the cookies and send the user back to login.
+- [ ] `REUSED_REFRESH`, `SESSION_REVOKED`, `INVALID_REFRESH`, `EXPIRED_REFRESH`, `USER_GONE`, and `ACCOUNT_SUSPENDED` from `refresh` all clear the cookies and send the user back to login.
 - [ ] `REUSED_REFRESH` is logged and monitored. It is the signal for a possibly stolen refresh token.
 - [ ] Logout calls `revokeSession` with the refresh token and then clears the cookies. Remember that the access token stays valid until it expires.
 - [ ] Your `RefreshTokenStore.revokeIfActive` is a single atomic conditional write, and revoked rows are retained at least until their `expiresAt`.

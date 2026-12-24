@@ -4,6 +4,8 @@ import {
   memoryRefreshTokenStore,
   memoryUsersStore,
   type RefreshTokenStore,
+  type User,
+  type UsersStore,
 } from '../../src/auth/index.js'
 import {
   authServiceContract,
@@ -18,10 +20,6 @@ import {
  * day a store is fixed, its entry here starts failing and must be removed.
  */
 const KNOWN_MEMORY_STORE_FAILURES: ReadonlySet<string> = new Set([
-  // memoryUsersStore.insert accepts a duplicate email: the second user takes
-  // over the email index and the first becomes unreachable by email.
-  'users: insert rejects a second user with the same email',
-  'users: 16 concurrent inserts of one email create exactly one user',
 ])
 
 function register(checks: readonly ContractCheck[]): void {
@@ -159,7 +157,24 @@ describe('store contract: catches broken stores', () => {
   })
 
   it('a users store without unique emails fails the uniqueness checks', async () => {
-    const checks = usersStoreContract(memoryUsersStore)
+    // A store that keeps no email index of its own and never rejects an insert.
+    const noUniqueEmails = () => {
+      const rows: User[] = []
+      const inner = memoryUsersStore()
+      const store: UsersStore = {
+        ...inner,
+        findByEmail: async (email) => rows.find((u) => u.email === email.toLowerCase()) ?? null,
+        findById: async (id) => rows.find((u) => u.id === id) ?? null,
+        insert: async (input) => {
+          const now = new Date()
+          const user: User = { ...input, id: `usr_${rows.length + 1}`, createdAt: now, updatedAt: now }
+          rows.push(user)
+          return user
+        },
+      }
+      return store
+    }
+    const checks = usersStoreContract(noUniqueEmails)
     await expect(find(checks, 'insert rejects a second user').run()).rejects.toThrow(
       /insert must reject a duplicate email/,
     )

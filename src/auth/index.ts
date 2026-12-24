@@ -27,4 +27,5 @@ export {
   type Role,
   type TokenPair,
   type User,
+  type UserStatus,
 } from './types.js'

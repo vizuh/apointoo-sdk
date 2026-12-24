@@ -88,6 +88,3 @@ Run the checks against the real database or its emulator. Atomicity is a propert
 
 `authServiceContract` runs a real `AuthService` over your stores: signup and login, refresh rotation, reuse immediately after a rotation (benign), a burst of concurrent refreshes, reuse after logout, reuse of a token revoked longer ago than the grace window, expired tokens, suspension and reactivation, and the first-admin bootstrap.
 
-### Known limitation of the memory users store
-
-`memoryUsersStore` does not enforce unique emails, so it fails the two uniqueness checks. It is meant for tests and single-process demos where `AuthService` checks `findByEmail` before every insert. A production store needs a unique index (or an equivalent transaction) on the normalised email.

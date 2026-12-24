@@ -1,6 +1,6 @@
 {
   "name": "@vizuh/apointoo-sdk",
-  "version": "0.12.2",
+  "version": "0.13.0",
   "private": false,
   "description": "Headless TypeScript SDK for booking, intake, attribution, auth, queues, notifications, and conversion workflows.",
   "license": "Apache-2.0",
@@ -25,6 +25,7 @@
     "./adapters/persistence/sheets": "./dist/adapters/persistence/sheets/index.js",
     "./adapters/notification/brevo-rest": "./dist/adapters/notification/brevo-rest/index.js",
     "./adapters/dedup/upstash": "./dist/adapters/dedup/upstash.js",
+    "./adapters/state/memory": "./dist/adapters/state/memory.js",
     "./adapters/ledger": "./dist/adapters/ledger/adapter.js",
     "./adapters/ledger/memory": "./dist/adapters/ledger/memory.js",
     "./adapters/ledger/mongodb": "./dist/adapters/ledger/mongodb.js",
