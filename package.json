@@ -82,7 +82,7 @@
   },
   "peerDependencies": {
     "hono": "^4.0.0",
-    "zod": "^3.23.0"
+    "zod": "^4.6.6"
   },
   "peerDependenciesMeta": {
     "hono": {
@@ -95,7 +95,7 @@
   "dependencies": {
     "@node-rs/argon2": "^2.0.2",
     "jose": "^6.2.3",
-    "zod": "^3.23.0"
+    "zod": "^4.6.6"
   },
   "optionalDependencies": {
     "@upstash/ratelimit": "^2.0.0",

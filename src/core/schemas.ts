@@ -15,15 +15,15 @@ const HH_MM = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const phoneSchema = z
   .string()
   .trim()
-  .refine((v) => E164.test(v.replace(/[\s().-]/g, "")), {
-    message: "Phone must be E.164 (digits, optional leading +).",
-  });
+  .refine((v) => E164.test(v.replace(/[\s().-]/g, '')), {
+    error: 'Phone must be E.164 (digits, optional leading +).',
+  })
 
 export const emailSchema = z
   .string()
   .trim()
   .max(254)
-  .refine((v) => EMAIL.test(v), { message: "Invalid email." });
+  .refine((v) => EMAIL.test(v), { error: 'Invalid email.' })
 
 export const isoDateSchema = z
   .string()
@@ -38,9 +38,7 @@ export const timeWindowSchema = z
     end: hhmmSchema,
   })
   .strict()
-  .refine((w) => w.start < w.end, {
-    message: "window.end must be after window.start",
-  });
+  .refine((w) => w.start < w.end, { error: 'window.end must be after window.start' })
 
 export type TimeWindow = z.infer<typeof timeWindowSchema>;
 
@@ -166,7 +164,7 @@ export const consentVectorSchema = z
     analyticsStorage: consentDimensionSchema,
     adUserData: consentDimensionSchema,
     adPersonalization: consentDimensionSchema,
-    capturedAt: z.string().datetime({ offset: true }),
+    capturedAt: z.iso.datetime({ offset: true }),
     source: consentSourceSchema,
     jurisdiction: consentJurisdictionSchema.optional(),
     policyVersions: consentPolicyVersionsSchema.optional(),
@@ -260,7 +258,7 @@ export const bookingAttributionSchema = z
     // compatibility; new capture surfaces should send the full vector.
     consentGiven: z.boolean().optional(),
     consent: consentVectorSchema.optional(),
-    capturedAt: z.string().datetime({ offset: true }).optional(),
+    capturedAt: z.iso.datetime({ offset: true }).optional(),
 
     sessionId: z.string().trim().max(128).optional(),
     visitorId: z.string().trim().max(128).optional(),
