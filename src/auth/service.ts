@@ -7,7 +7,7 @@ import {
   verifyAccessToken,
   verifyAccessTokenDetailed,
 } from './jwt.js'
-import { hashPassword, verifyPassword } from './password.js'
+import { hashPassword, verifyAgainstDummyHash, verifyPassword } from './password.js'
 import { refreshTokenIssuedAt, revokedByWatermark } from './revocation.js'
 import type { RefreshTokenStore, UsersStore } from './stores.js'
 import {
@@ -191,7 +191,12 @@ export class AuthService {
 
   async login(email: string, password: string, ctx?: RequestContext): Promise<TokenPair> {
     const user = await this.users.findByEmail(email.trim().toLowerCase())
-    if (!user) throw new AuthError('INVALID_CREDENTIALS', 'invalid email or password')
+    if (!user) {
+      // Pay the same argon2id verify a wrong password costs, so response time
+      // does not reveal whether the email has an account. Result is ignored.
+      await verifyAgainstDummyHash(password)
+      throw new AuthError('INVALID_CREDENTIALS', 'invalid email or password')
+    }
     const ok = await verifyPassword(password, user.passwordHash)
     if (!ok) throw new AuthError('INVALID_CREDENTIALS', 'invalid email or password')
     // Status check after credential verify — only reveal suspension to someone
