@@ -21,4 +21,7 @@ coverage
 
 # understand-anything knowledge-graph artifacts (local analysis output)
 .understand-anything/
+
+# Local AI tool state (settings, worktrees), at any depth
+.claude/
 *.tgz

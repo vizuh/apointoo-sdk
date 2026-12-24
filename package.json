@@ -42,7 +42,19 @@
     "assets",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "!**/.*",
+    "!**/.*/**",
+    "!**/*.local",
+    "!**/*.local.*",
+    "!**/*.env",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*",
+    "!**/*.spec.*",
+    "!**/__tests__/**",
+    "!**/__mocks__/**",
+    "!**/*.log",
+    "!**/*.tgz"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -56,6 +68,7 @@
     "dev": "tsc -p tsconfig.build.json --watch",
     "prepare": "husky || true",
     "prepack": "npm run build",
+    "check:pack": "node scripts/check-pack.mjs",
     "changeset": "changeset",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
