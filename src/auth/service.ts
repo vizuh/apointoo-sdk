@@ -241,6 +241,66 @@ export class AuthService {
     return this.mintPair(user, family, ctx)
   }
 
+  /**
+   * Issues a session for one exact user id that the CALLER has already fully
+   * authenticated in its own flow.
+   *
+   * ## Trust boundary: READ BEFORE WIRING
+   *
+   * This method performs NO authentication of any kind. It checks no
+   * password, no second factor, no provider token and no email ownership. It
+   * turns a user id into a session, nothing more. The CALLER MUST have
+   * already, in its own route layer:
+   *
+   *   1. completed EVERY authentication step it requires for this sign-in
+   *      (for example: a password check plus a second-factor challenge, or a
+   *      validated provider `id_token` whose subject is linked to this user),
+   *      and
+   *   2. derived `userId` from the outcome of those steps, on the server. It
+   *      must be the id of the account that passed them, read from
+   *      server-side state such as a challenge record or an identity link.
+   *
+   * Calling this with a user id taken from a request body, query string,
+   * unsigned cookie or any other client-controlled value hands a session for
+   * that account to whoever supplied the id. NEVER wire it to unauthenticated
+   * input.
+   *
+   * Use this instead of `loginExternal()` when the caller's own flow already
+   * identified the user by id (or by a provider subject id stored on the
+   * user). Going back through an email lookup is a second, independent
+   * resolution step, and it can select a different account than the one that
+   * was authenticated if an email has changed in between. `loginExternal()`
+   * stays the right call when a provider-verified email is all the caller has.
+   *
+   * Behavior mirrors `loginExternal()`, with the lookup by id:
+   * - the user is loaded with `findById`; the id is used as given, with no
+   *   normalization
+   * - unknown id (or an empty or non-string one) throws `INVALID_CREDENTIALS`
+   *   with the same message as `loginExternal()`, so a route that forwards
+   *   codes gains no new account-existence signal. There is no auto-signup
+   * - suspended account throws `ACCOUNT_SUSPENDED`, same as `login()`
+   * - success mints a fresh pair with a NEW token family and sessionId via
+   *   the same private mint path, so rotation and revocation semantics are
+   *   identical to a password login
+   *
+   * The stored password hash is never read. Like `login()`, this method
+   * emits no audit events itself; the consumer's route layer owns audit
+   * logging and SHOULD record which of its own flows issued the session.
+   */
+  async issueSession(input: { userId: string }, ctx?: RequestContext): Promise<TokenPair> {
+    const userId: unknown = input.userId
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new AuthError('INVALID_CREDENTIALS', 'invalid credentials')
+    }
+    const user = await this.users.findById(userId)
+    if (!user) throw new AuthError('INVALID_CREDENTIALS', 'invalid credentials')
+    if (user.status === 'suspended') {
+      throw new AuthError('ACCOUNT_SUSPENDED', 'account suspended; contact support')
+    }
+    const family = `fam_${randomBytes(16).toString('hex')}`
+    return this.mintPair(user, family, ctx)
+  }
+
   async verifyAccess(token: string): Promise<AccessClaims> {
     return verifyAccessToken(token, this.jwtSecret)
   }
