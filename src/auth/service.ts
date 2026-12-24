@@ -274,11 +274,20 @@ export class AuthService {
       await this.refreshTokens.revokeFamily(stored.family)
       throw new AuthError('REUSED_REFRESH', 'concurrent refresh rotation detected; family revoked')
     }
-    // If the claim was lost, another in-flight refresh holding the same token
-    // won the rotation between our findByHash and the claim — by definition a
-    // concurrent race, not a replay. The loser mints a sibling pair in the
-    // same family instead of nuking the session (ADR-022); the family stays
-    // intact either way, and a later family revoke still kills all siblings.
+    if (!claimed) {
+      // A lost claim only proves the row was revoked between our findByHash
+      // and the claim, not who revoked it. A concurrent rotation leaves a
+      // live successor in the family; a family revoke, a per-user revoke or
+      // a bulk sweep leaves none, and minting there would resurrect a revoked
+      // session. Re-read the row and hold it to the same rule as the
+      // already-revoked path: only a benign late race gets a sibling pair
+      // (ADR-022), anything else gets the full theft response.
+      const current = await this.refreshTokens.findByHash(tokenHash)
+      if (!current || !(await this.isBenignLostClaim(current))) {
+        await this.refreshTokens.revokeFamily(stored.family)
+        throw new AuthError('REUSED_REFRESH', 'refresh token reused; family revoked')
+      }
+    }
     return this.mintPair(user, stored.family, ctx, stored.sessionId)
   }
 
@@ -296,6 +305,24 @@ export class AuthService {
     if (Date.now() - stored.revokedAt.getTime() > REFRESH_REUSE_GRACE_MS) return false
     if (stored.expiresAt.getTime() <= Date.now()) return false
     return this.refreshTokens.hasActiveInFamily(stored.family)
+  }
+
+  /**
+   * `isBenignLateRace` for a claim that was lost a moment ago. The winner of
+   * a concurrent rotation revokes the row first and inserts its successor
+   * only after signing the access token, so right after a lost claim the
+   * successor may not be stored yet. Re-check for a short bounded time
+   * before deciding that no successor is coming. A revoked family never
+   * gains a live token, so waiting cannot turn a revocation into a mint; it
+   * only delays the rejection by the sum of the delays (about 375 ms).
+   */
+  private async isBenignLostClaim(current: RefreshToken): Promise<boolean> {
+    if (await this.isBenignLateRace(current)) return true
+    for (const delayMs of [25, 50, 100, 200]) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+      if (await this.isBenignLateRace(current)) return true
+    }
+    return false
   }
 
   /**
