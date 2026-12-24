@@ -35,6 +35,7 @@
     "./adapters/manifests": "./dist/adapters/manifest-registry.js",
     "./auth": "./dist/auth/index.js",
     "./auth/password-policy": "./dist/auth/password-policy.js",
+    "./auth/testing": "./dist/auth/testing.js",
     "./server": "./dist/server/index.js"
   },
   "files": [
