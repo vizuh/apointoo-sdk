@@ -92,6 +92,17 @@ export function memoryRefreshTokenStore(): RefreshTokenStore {
       }
       return false
     },
+    async revokeAllForUser(userId) {
+      const now = new Date()
+      let revoked = 0
+      for (const [id, t] of byId) {
+        if (t.userId === userId && t.revokedAt === null) {
+          byId.set(id, { ...t, revokedAt: now })
+          revoked += 1
+        }
+      }
+      return revoked
+    },
     async touch(id) {
       const t = byId.get(id)
       if (!t) return

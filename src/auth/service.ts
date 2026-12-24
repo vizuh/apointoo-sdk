@@ -7,7 +7,12 @@ import {
   verifyAccessToken,
   verifyAccessTokenDetailed,
 } from './jwt.js'
-import { hashPassword, verifyAgainstDummyHash, verifyPassword } from './password.js'
+import {
+  hashPassword,
+  validatePassword,
+  verifyAgainstDummyHash,
+  verifyPassword,
+} from './password.js'
 import { refreshTokenIssuedAt, revokedByWatermark } from './revocation.js'
 import type { RefreshTokenStore, UsersStore } from './stores.js'
 import {
@@ -386,6 +391,73 @@ export class AuthService {
     const stored = await this.refreshTokens.findByHash(sha256(rawRefreshToken))
     if (!stored) return
     await this.refreshTokens.revokeFamily(stored.family)
+  }
+
+  /**
+   * Sign a user out everywhere: revoke every refresh token they hold, across
+   * all families and devices. Resolves with how many tokens were revoked.
+   *
+   * Access tokens are stateless, so ones already issued stay valid until they
+   * expire (at most `accessTtlSeconds`); no new one can be minted from a
+   * revoked session.
+   *
+   * Requires a store that implements the optional
+   * `RefreshTokenStore.revokeAllForUser`. If it does not, this THROWS a plain
+   * `Error` (a wiring bug, not an `AuthError` to map onto an HTTP response):
+   * resolving quietly would tell the caller the sessions are gone while every
+   * one of them is still live.
+   */
+  async revokeAllSessions(userId: string): Promise<number> {
+    const store = this.refreshTokens
+    if (typeof store.revokeAllForUser !== 'function') {
+      throw new Error(
+        'AuthService.revokeAllSessions: the configured RefreshTokenStore does not implement revokeAllForUser, so no session was revoked',
+      )
+    }
+    return store.revokeAllForUser(userId)
+  }
+
+  /**
+   * Self-service password change for an ALREADY AUTHENTICATED user.
+   *
+   * `userId` must come from the caller's verified access claims (`sub`), never
+   * from a request body. Order of checks:
+   *
+   *   1. new password against the shared policy: `INVALID_PASSWORD`, thrown
+   *      before any store read or hash work
+   *   2. user lookup: `USER_GONE` when the id no longer resolves
+   *   3. current password: `INVALID_CREDENTIALS` on mismatch
+   *   4. hash, then `users.updatePassword`
+   *   5. revoke EVERY session of the user, the caller's own included, since
+   *      there is no telling which of them an attacker holds
+   *
+   * `sessionsRevoked` is the number of refresh tokens revoked in step 5, or
+   * `null` when the store does not implement the optional
+   * `RefreshTokenStore.revokeAllForUser`. In that case the password HAS been
+   * changed but existing sessions are still live: treat `null` as a
+   * deployment gap to fix, not as success with nothing to revoke.
+   *
+   * Left to the route layer on purpose: rate limiting, audit events, any
+   * step-up check (MFA), account-status policy, and signing the caller back in
+   * (call `login()` with the new password after this resolves if the current
+   * device should stay signed in).
+   */
+  async changePassword(input: {
+    userId: string
+    currentPassword: string
+    newPassword: string
+  }): Promise<{ sessionsRevoked: number | null }> {
+    validatePassword(input.newPassword)
+    const user = await this.users.findById(input.userId)
+    if (!user) throw new AuthError('USER_GONE', 'user no longer exists')
+    const ok = await verifyPassword(input.currentPassword, user.passwordHash)
+    if (!ok) throw new AuthError('INVALID_CREDENTIALS', 'current password is incorrect')
+    const passwordHash = await hashPassword(input.newPassword)
+    await this.users.updatePassword(user.id, passwordHash)
+    if (typeof this.refreshTokens.revokeAllForUser !== 'function') {
+      return { sessionsRevoked: null }
+    }
+    return { sessionsRevoked: await this.refreshTokens.revokeAllForUser(user.id) }
   }
 
   private async mintPair(
