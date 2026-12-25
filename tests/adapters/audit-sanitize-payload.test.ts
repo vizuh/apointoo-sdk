@@ -152,6 +152,79 @@ describe('sanitizePayload — allow-list strips PII', () => {
     })
   })
 
+  it('keeps consent jurisdiction and policy versions, sanitising the version map', async () => {
+    const { writer, entries } = captureWriter()
+    const bus = inMemoryEventBus()
+    createAuditLogSubscriber(writer, bus)
+
+    await bus.publish({
+      type: 'booking.requested',
+      ts: 1716640000000,
+      tenantId: 't-1',
+      submissionId: 'sub-provenance',
+      serviceId: 'svc-1',
+      attribution: {
+        consent: {
+          adStorage: 'granted',
+          adUserData: 'granted',
+          adPersonalization: 'denied',
+          analyticsStorage: 'denied',
+          capturedAt: '2026-07-15T12:00:00+00:00',
+          source: 'api',
+          jurisdiction: 'US-NY',
+          policyVersions: {
+            privacy: '2026-11-01',
+            smsMarketing: 'v3.2.0',
+            // unknown purpose, non-string value and free text must not survive
+            customerEmail: 'must-not-survive@example.com',
+            adStorage: 42,
+            emailMarketing: 'free text with spaces',
+          },
+          ipAddress: '203.0.113.42',
+        },
+      },
+    } as unknown as DomainEvent)
+    await flush()
+
+    const attr = entries[0]!.payload.attribution as Record<string, unknown>
+    expect(attr.consent).toEqual({
+      adStorage: 'granted',
+      adUserData: 'granted',
+      adPersonalization: 'denied',
+      analyticsStorage: 'denied',
+      capturedAt: '2026-07-15T12:00:00+00:00',
+      source: 'api',
+      jurisdiction: 'US-NY',
+      policyVersions: { privacy: '2026-11-01', smsMarketing: 'v3.2.0' },
+    })
+  })
+
+  it('drops malformed consent provenance instead of logging it', async () => {
+    const { writer, entries } = captureWriter()
+    const bus = inMemoryEventBus()
+    createAuditLogSubscriber(writer, bus)
+
+    await bus.publish({
+      type: 'booking.requested',
+      ts: 1716640000000,
+      tenantId: 't-1',
+      submissionId: 'sub-provenance-bad',
+      serviceId: 'svc-1',
+      attribution: {
+        consent: {
+          adStorage: 'granted',
+          source: 'api',
+          jurisdiction: '12 Example Street',
+          policyVersions: 'not-a-map',
+        },
+      },
+    } as unknown as DomainEvent)
+    await flush()
+
+    const attr = entries[0]!.payload.attribution as Record<string, unknown>
+    expect(attr.consent).toEqual({ adStorage: 'granted', source: 'api' })
+  })
+
   it('still strips bookkeeping + idempotency key from top-level payload', async () => {
     const { writer, entries } = captureWriter()
     const bus = inMemoryEventBus()

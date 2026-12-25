@@ -123,6 +123,43 @@ export type AppointmentStatusChangedEvent = DomainEventBase & {
 
 export type DomainEventType = DomainEvent['type']
 
+/**
+ * Runtime list of every domain event type, in the order of the `DomainEvent`
+ * union. Use it to derive subscription whitelists or validation schemas
+ * instead of hand-copying the strings.
+ *
+ * Kept in sync with the union at compile time: `satisfies` rejects an entry
+ * that is not a `DomainEventType`, and the assertion below rejects a union
+ * member that is missing from the tuple.
+ */
+export const DOMAIN_EVENT_TYPES = [
+  'booking.requested',
+  'booking.session.created',
+  'booking.confirmed',
+  'booking.rescheduled',
+  'booking.failed',
+  'booking.cancelled',
+  'booking.abandoned',
+  'booking.duplicate_rejected',
+  'booking.spam_rejected',
+  'booking.compensation_failed',
+  'appointment.status_changed',
+] as const satisfies ReadonlyArray<DomainEventType>
+
+type MissingDomainEventType = Exclude<DomainEventType, (typeof DOMAIN_EVENT_TYPES)[number]>
+// Fails typecheck (naming the missing types) when the tuple lags the union.
+const domainEventTypesAreExhaustive: [MissingDomainEventType] extends [never]
+  ? true
+  : { missingFromDomainEventTypes: MissingDomainEventType } = true
+void domainEventTypesAreExhaustive
+
+const DOMAIN_EVENT_TYPE_SET: ReadonlySet<string> = new Set(DOMAIN_EVENT_TYPES)
+
+/** Type guard: true when `value` is one of the `DOMAIN_EVENT_TYPES` strings. */
+export function isDomainEventType(value: unknown): value is DomainEventType {
+  return typeof value === 'string' && DOMAIN_EVENT_TYPE_SET.has(value)
+}
+
 export type SubscriberHandler<T extends DomainEventType> = (
   event: Extract<DomainEvent, { type: T }>,
 ) => Promise<void> | void

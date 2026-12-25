@@ -29,6 +29,11 @@
 
 import { createHash } from 'node:crypto'
 import type { DomainEvent, DomainEventBus, DomainEventType } from '../../core/events.js'
+import {
+  CONSENT_POLICY_PURPOSES,
+  consentJurisdictionSchema,
+  consentPolicyVersionSchema,
+} from '../../core/schemas.js'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -192,13 +197,44 @@ const AUDIT_SAFE_CONSENT_FIELDS: ReadonlySet<string> = new Set([
   'adPersonalization',
   'capturedAt',
   'source',
+  // Consent provenance. Neither field identifies a person: `jurisdiction` is a
+  // coarse country or subdivision code declared by the form (never derived
+  // from the request IP), and `policyVersions` maps a fixed set of purposes to
+  // the version label of the policy text shown, which is the same for every
+  // visitor who saw that text. Both are re-validated below so that free text
+  // cannot ride into the audit log under these keys.
+  'jurisdiction',
+  'policyVersions',
 ])
+
+function sanitizePolicyVersions(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const source = value as Record<string, unknown>
+  const out: Record<string, string> = {}
+  for (const purpose of CONSENT_POLICY_PURPOSES) {
+    if (!Object.prototype.hasOwnProperty.call(source, purpose)) continue
+    const parsed = consentPolicyVersionSchema.safeParse(source[purpose])
+    if (parsed.success) out[purpose] = parsed.data
+  }
+  return out
+}
 
 function sanitizeConsent(value: unknown): Record<string, unknown> | undefined {
   if (value === null || typeof value !== 'object') return undefined
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (AUDIT_SAFE_CONSENT_FIELDS.has(k)) out[k] = v
+    if (!AUDIT_SAFE_CONSENT_FIELDS.has(k)) continue
+    if (k === 'jurisdiction') {
+      const parsed = consentJurisdictionSchema.safeParse(v)
+      if (parsed.success) out[k] = parsed.data
+      continue
+    }
+    if (k === 'policyVersions') {
+      const safe = sanitizePolicyVersions(v)
+      if (safe !== undefined) out[k] = safe
+      continue
+    }
+    out[k] = v
   }
   return out
 }

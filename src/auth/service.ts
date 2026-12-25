@@ -1,7 +1,19 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { ACCESS_TOKEN_TTL_SECONDS, issueAccessToken, verifyAccessToken } from './jwt.js'
-import { hashPassword, verifyPassword } from './password.js'
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  issueAccessToken,
+  type VerifiedAccessToken,
+  verifyAccessToken,
+  verifyAccessTokenDetailed,
+} from './jwt.js'
+import {
+  hashPassword,
+  validatePassword,
+  verifyAgainstDummyHash,
+  verifyPassword,
+} from './password.js'
+import { refreshTokenIssuedAt, revokedByWatermark } from './revocation.js'
 import type { RefreshTokenStore, UsersStore } from './stores.js'
 import {
   type AccessClaims,
@@ -24,6 +36,14 @@ const DEFAULT_REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60
  * resurrectable. See ADR-022.
  */
 export const REFRESH_REUSE_GRACE_MS = 60_000
+
+/**
+ * Waits between re-checks after a lost rotation claim, while the winner of a
+ * concurrent rotation may still be inserting its successor. Their sum (375 ms)
+ * is how long a refresh that lost its claim to a real revocation is delayed
+ * before it is refused.
+ */
+const LOST_CLAIM_RECHECK_DELAYS_MS = [25, 50, 100, 200] as const
 
 export interface AuthServiceConfig {
   jwtSecret: Uint8Array
@@ -184,7 +204,12 @@ export class AuthService {
 
   async login(email: string, password: string, ctx?: RequestContext): Promise<TokenPair> {
     const user = await this.users.findByEmail(email.trim().toLowerCase())
-    if (!user) throw new AuthError('INVALID_CREDENTIALS', 'invalid email or password')
+    if (!user) {
+      // Pay the same argon2id verify a wrong password costs, so response time
+      // does not reveal whether the email has an account. Result is ignored.
+      await verifyAgainstDummyHash(password)
+      throw new AuthError('INVALID_CREDENTIALS', 'invalid email or password')
+    }
     const ok = await verifyPassword(password, user.passwordHash)
     if (!ok) throw new AuthError('INVALID_CREDENTIALS', 'invalid email or password')
     // Status check after credential verify — only reveal suspension to someone
@@ -241,8 +266,73 @@ export class AuthService {
     return this.mintPair(user, family, ctx)
   }
 
+  /**
+   * Issues a session for one exact user id that the CALLER has already fully
+   * authenticated in its own flow.
+   *
+   * ## Trust boundary: READ BEFORE WIRING
+   *
+   * This method performs NO authentication of any kind. It checks no
+   * password, no second factor, no provider token and no email ownership. It
+   * turns a user id into a session, nothing more. The CALLER MUST have
+   * already, in its own route layer:
+   *
+   *   1. completed EVERY authentication step it requires for this sign-in
+   *      (for example: a password check plus a second-factor challenge, or a
+   *      validated provider `id_token` whose subject is linked to this user),
+   *      and
+   *   2. derived `userId` from the outcome of those steps, on the server. It
+   *      must be the id of the account that passed them, read from
+   *      server-side state such as a challenge record or an identity link.
+   *
+   * Calling this with a user id taken from a request body, query string,
+   * unsigned cookie or any other client-controlled value hands a session for
+   * that account to whoever supplied the id. NEVER wire it to unauthenticated
+   * input.
+   *
+   * Use this instead of `loginExternal()` when the caller's own flow already
+   * identified the user by id (or by a provider subject id stored on the
+   * user). Going back through an email lookup is a second, independent
+   * resolution step, and it can select a different account than the one that
+   * was authenticated if an email has changed in between. `loginExternal()`
+   * stays the right call when a provider-verified email is all the caller has.
+   *
+   * Behavior mirrors `loginExternal()`, with the lookup by id:
+   * - the user is loaded with `findById`; the id is used as given, with no
+   *   normalization
+   * - unknown id (or an empty or non-string one) throws `INVALID_CREDENTIALS`
+   *   with the same message as `loginExternal()`, so a route that forwards
+   *   codes gains no new account-existence signal. There is no auto-signup
+   * - suspended account throws `ACCOUNT_SUSPENDED`, same as `login()`
+   * - success mints a fresh pair with a NEW token family and sessionId via
+   *   the same private mint path, so rotation and revocation semantics are
+   *   identical to a password login
+   *
+   * The stored password hash is never read. Like `login()`, this method
+   * emits no audit events itself; the consumer's route layer owns audit
+   * logging and SHOULD record which of its own flows issued the session.
+   */
+  async issueSession(input: { userId: string }, ctx?: RequestContext): Promise<TokenPair> {
+    const userId: unknown = input.userId
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new AuthError('INVALID_CREDENTIALS', 'invalid credentials')
+    }
+    const user = await this.users.findById(userId)
+    if (!user) throw new AuthError('INVALID_CREDENTIALS', 'invalid credentials')
+    if (user.status === 'suspended') {
+      throw new AuthError('ACCOUNT_SUSPENDED', 'account suspended; contact support')
+    }
+    const family = `fam_${randomBytes(16).toString('hex')}`
+    return this.mintPair(user, family, ctx)
+  }
+
   async verifyAccess(token: string): Promise<AccessClaims> {
     return verifyAccessToken(token, this.jwtSecret)
+  }
+
+  /** Like {@link verifyAccess}, plus the token's issue and expiry times. */
+  async verifyAccessDetailed(token: string): Promise<VerifiedAccessToken> {
+    return verifyAccessTokenDetailed(token, this.jwtSecret)
   }
 
   async refresh(rawRefreshToken: string, ctx?: RequestContext): Promise<TokenPair> {
@@ -256,7 +346,7 @@ export class AuthService {
       // else keeps the full theft response: revoke entire family.
       if (await this.isBenignLateRace(stored)) {
         const user = await this.requireActiveUser(stored)
-        return this.mintPair(user, stored.family, ctx, stored.sessionId)
+        return this.mintForRefresh(user, stored, ctx)
       }
       await this.refreshTokens.revokeFamily(stored.family)
       throw new AuthError('REUSED_REFRESH', 'refresh token reused; family revoked')
@@ -274,12 +364,51 @@ export class AuthService {
       await this.refreshTokens.revokeFamily(stored.family)
       throw new AuthError('REUSED_REFRESH', 'concurrent refresh rotation detected; family revoked')
     }
-    // If the claim was lost, another in-flight refresh holding the same token
-    // won the rotation between our findByHash and the claim — by definition a
-    // concurrent race, not a replay. The loser mints a sibling pair in the
-    // same family instead of nuking the session (ADR-022); the family stays
-    // intact either way, and a later family revoke still kills all siblings.
-    return this.mintPair(user, stored.family, ctx, stored.sessionId)
+    if (!claimed) {
+      // A lost claim only proves the row was revoked between our findByHash
+      // and the claim, not who revoked it. A concurrent rotation leaves a
+      // live successor in the family; a family revoke, a per-user revoke or
+      // a bulk sweep leaves none, and minting there would resurrect a revoked
+      // session. Re-read the row and hold it to the same rule as the
+      // already-revoked path: only a benign late race gets a sibling pair
+      // (ADR-022). Otherwise refuse, but do NOT revoke the family here: if a
+      // revocation took the row, the revoker already revoked what it meant
+      // to; if it was a rotation whose winner is slower than the wait below,
+      // revoking the family would also kill the winner's new session and
+      // sign out a legitimate user.
+      const current = await this.refreshTokens.findByHash(tokenHash)
+      if (!current || !(await this.isBenignLostClaim(current))) {
+        throw new AuthError('REUSED_REFRESH', 'refresh token is no longer active')
+      }
+    }
+    return this.mintForRefresh(user, stored, ctx)
+  }
+
+  /**
+   * Mint for a refresh, then re-check the revocation watermark. The check in
+   * `requireActiveUser` runs before the mint, so a refresh that read the user
+   * just before a watermark was written could otherwise insert a live row
+   * after the revoker's sweep had finished. Re-reading the user after the
+   * insert closes that window, provided the revoker writes the watermark
+   * before it revokes rows: either this read sees the watermark, or the
+   * sweep that follows the watermark sees the new row. Costs one extra
+   * `findById` per refresh.
+   */
+  private async mintForRefresh(
+    user: User,
+    stored: RefreshToken,
+    ctx: RequestContext | undefined,
+  ): Promise<TokenPair> {
+    const pair = await this.mintPair(user, stored.family, ctx, stored.sessionId)
+    const fresh = await this.users.findById(stored.userId)
+    if (
+      fresh?.sessionsRevokedAt !== undefined &&
+      revokedByWatermark(refreshTokenIssuedAt(stored, this.refreshTtl), fresh.sessionsRevokedAt)
+    ) {
+      await this.refreshTokens.revokeFamily(stored.family)
+      throw new AuthError('SESSION_REVOKED', 'session revoked; sign in again')
+    }
+    return pair
   }
 
   /**
@@ -296,6 +425,24 @@ export class AuthService {
     if (Date.now() - stored.revokedAt.getTime() > REFRESH_REUSE_GRACE_MS) return false
     if (stored.expiresAt.getTime() <= Date.now()) return false
     return this.refreshTokens.hasActiveInFamily(stored.family)
+  }
+
+  /**
+   * `isBenignLateRace` for a claim that was lost a moment ago. The winner of
+   * a concurrent rotation revokes the row first and inserts its successor
+   * only after signing the access token, so right after a lost claim the
+   * successor may not be stored yet. Re-check for a short bounded time
+   * before deciding that no successor is coming. A revoked family never
+   * gains a live token, so waiting cannot turn a revocation into a mint; it
+   * only delays the rejection by the sum of the delays (about 375 ms).
+   */
+  private async isBenignLostClaim(current: RefreshToken): Promise<boolean> {
+    if (await this.isBenignLateRace(current)) return true
+    for (const delayMs of LOST_CLAIM_RECHECK_DELAYS_MS) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+      if (await this.isBenignLateRace(current)) return true
+    }
+    return false
   }
 
   /**
@@ -324,6 +471,17 @@ export class AuthService {
       await this.refreshTokens.revokeFamily(stored.family)
       throw new AuthError('ACCOUNT_SUSPENDED', 'account suspended; contact support')
     }
+    // Bulk revocation watermark: a row minted at or before
+    // `user.sessionsRevokedAt` is dead even if its own `revokedAt` has not
+    // been written yet (or was written inside the reuse grace window). Users
+    // without a watermark skip this entirely.
+    if (
+      user.sessionsRevokedAt !== undefined &&
+      revokedByWatermark(refreshTokenIssuedAt(stored, this.refreshTtl), user.sessionsRevokedAt)
+    ) {
+      await this.refreshTokens.revokeFamily(stored.family)
+      throw new AuthError('SESSION_REVOKED', 'session revoked; sign in again')
+    }
     return user
   }
 
@@ -331,6 +489,73 @@ export class AuthService {
     const stored = await this.refreshTokens.findByHash(sha256(rawRefreshToken))
     if (!stored) return
     await this.refreshTokens.revokeFamily(stored.family)
+  }
+
+  /**
+   * Sign a user out everywhere: revoke every refresh token they hold, across
+   * all families and devices. Resolves with how many tokens were revoked.
+   *
+   * Access tokens are stateless, so ones already issued stay valid until they
+   * expire (at most `accessTtlSeconds`); no new one can be minted from a
+   * revoked session.
+   *
+   * Requires a store that implements the optional
+   * `RefreshTokenStore.revokeAllForUser`. If it does not, this THROWS a plain
+   * `Error` (a wiring bug, not an `AuthError` to map onto an HTTP response):
+   * resolving quietly would tell the caller the sessions are gone while every
+   * one of them is still live.
+   */
+  async revokeAllSessions(userId: string): Promise<number> {
+    const store = this.refreshTokens
+    if (typeof store.revokeAllForUser !== 'function') {
+      throw new Error(
+        'AuthService.revokeAllSessions: the configured RefreshTokenStore does not implement revokeAllForUser, so no session was revoked',
+      )
+    }
+    return store.revokeAllForUser(userId)
+  }
+
+  /**
+   * Self-service password change for an ALREADY AUTHENTICATED user.
+   *
+   * `userId` must come from the caller's verified access claims (`sub`), never
+   * from a request body. Order of checks:
+   *
+   *   1. new password against the shared policy: `INVALID_PASSWORD`, thrown
+   *      before any store read or hash work
+   *   2. user lookup: `USER_GONE` when the id no longer resolves
+   *   3. current password: `INVALID_CREDENTIALS` on mismatch
+   *   4. hash, then `users.updatePassword`
+   *   5. revoke EVERY session of the user, the caller's own included, since
+   *      there is no telling which of them an attacker holds
+   *
+   * `sessionsRevoked` is the number of refresh tokens revoked in step 5, or
+   * `null` when the store does not implement the optional
+   * `RefreshTokenStore.revokeAllForUser`. In that case the password HAS been
+   * changed but existing sessions are still live: treat `null` as a
+   * deployment gap to fix, not as success with nothing to revoke.
+   *
+   * Left to the route layer on purpose: rate limiting, audit events, any
+   * step-up check (MFA), account-status policy, and signing the caller back in
+   * (call `login()` with the new password after this resolves if the current
+   * device should stay signed in).
+   */
+  async changePassword(input: {
+    userId: string
+    currentPassword: string
+    newPassword: string
+  }): Promise<{ sessionsRevoked: number | null }> {
+    validatePassword(input.newPassword)
+    const user = await this.users.findById(input.userId)
+    if (!user) throw new AuthError('USER_GONE', 'user no longer exists')
+    const ok = await verifyPassword(input.currentPassword, user.passwordHash)
+    if (!ok) throw new AuthError('INVALID_CREDENTIALS', 'current password is incorrect')
+    const passwordHash = await hashPassword(input.newPassword)
+    await this.users.updatePassword(user.id, passwordHash)
+    if (typeof this.refreshTokens.revokeAllForUser !== 'function') {
+      return { sessionsRevoked: null }
+    }
+    return { sessionsRevoked: await this.refreshTokens.revokeAllForUser(user.id) }
   }
 
   private async mintPair(
@@ -343,6 +568,7 @@ export class AuthService {
       sub: user.id,
       tids: user.authorizedTenants,
       role: user.role,
+      ...(user.mfaEnrolled !== undefined && { mfaEnrolled: user.mfaEnrolled }),
     }
     const accessToken = await issueAccessToken(claims, this.jwtSecret, this.accessTtl)
     const accessExpiresAt = new Date(Date.now() + this.accessTtl * 1000)
@@ -355,6 +581,7 @@ export class AuthService {
       tokenHash: sha256(rawRefresh),
       family,
       revokedAt: null,
+      createdAt: new Date(),
       lastUsedAt: new Date(),
       expiresAt: refreshExpiresAt,
       ...(ctx?.ip !== undefined && { ip: ctx.ip }),

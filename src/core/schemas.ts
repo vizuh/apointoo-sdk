@@ -16,14 +16,14 @@ export const phoneSchema = z
   .string()
   .trim()
   .refine((v) => E164.test(v.replace(/[\s().-]/g, '')), {
-    message: 'Phone must be E.164 (digits, optional leading +).',
+    error: 'Phone must be E.164 (digits, optional leading +).',
   })
 
 export const emailSchema = z
   .string()
   .trim()
   .max(254)
-  .refine((v) => EMAIL.test(v), { message: 'Invalid email.' })
+  .refine((v) => EMAIL.test(v), { error: 'Invalid email.' })
 
 export const isoDateSchema = z.string().regex(ISO_DATE, 'Date must be YYYY-MM-DD')
 export const hhmmSchema = z.string().regex(HH_MM, 'Time must be HH:MM (24h)')
@@ -36,7 +36,7 @@ export const timeWindowSchema = z
     end: hhmmSchema,
   })
   .strict()
-  .refine((w) => w.start < w.end, { message: 'window.end must be after window.start' })
+  .refine((w) => w.start < w.end, { error: 'window.end must be after window.start' })
 
 export type TimeWindow = z.infer<typeof timeWindowSchema>
 
@@ -46,6 +46,10 @@ export type TimeWindow = z.infer<typeof timeWindowSchema>
 // Each click ID is the platform's per-click identifier the platform expects
 // back at conversion time. Each browser ID is what the platform's pixel sets.
 
+/**
+ * Booking-named for historical reasons. Prefer `attributionChannelSchema` and
+ * `AttributionChannel` in new code; both names remain supported.
+ */
 export const bookingChannelSchema = z.enum([
   'paid_search', // gclid present OR utm_medium=cpc/ppc
   'paid_social', // fbclid/twclid/etc OR utm_medium=paidsocial
@@ -64,14 +68,99 @@ export type BookingChannel = z.infer<typeof bookingChannelSchema>
 // intake contract so consent provenance survives from capture to conversion.
 export const consentDimensionSchema = z.enum(['granted', 'denied'])
 export const consentSourceSchema = z.enum(['gtm', 'cookieyes', 'denied-fallback', 'api'])
+
+// Consent provenance: WHERE the visitor consented (the jurisdiction the form
+// attributes to them, never inferred from the request IP) and UNDER WHICH
+// policy text, per purpose. Both ride on the consent vector and are optional.
+
+// ISO 3166-1 alpha-2, every officially assigned code (249).
+const ISO_3166_1_ALPHA2: ReadonlySet<string> = new Set(
+  (
+    'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ ' +
+    'BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM ' +
+    'DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS ' +
+    'GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN ' +
+    'KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ ' +
+    'MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM ' +
+    'PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV ' +
+    'SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI ' +
+    'VN VU WF WS YE YT ZA ZM ZW'
+  ).split(' '),
+)
+
+// `CC` or `CC-SSS`: ISO 3166-1 alpha-2 country, optional ISO 3166-2 subdivision.
+const JURISDICTION_FORMAT = /^([A-Z]{2})(?:-[A-Z0-9]{1,3})?$/
+
+function isConsentJurisdiction(value: string): boolean {
+  const match = JURISDICTION_FORMAT.exec(value)
+  return match !== null && ISO_3166_1_ALPHA2.has(match[1]!)
+}
+
+// Trimmed and upper-cased on parse, so ` us-ny ` is stored as `US-NY`.
+export const consentJurisdictionSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .refine(isConsentJurisdiction, {
+    message:
+      'jurisdiction must be an ISO 3166-1 alpha-2 country code, optionally followed by an ISO 3166-2 subdivision (e.g. "US", "US-NY", "PT-11")',
+  })
+
+export type ConsentJurisdiction = z.infer<typeof consentJurisdictionSchema>
+
+// Opaque, bounded version label: a date ("2026-11-01"), semver ("v3.2.0") or a slug.
+export const consentPolicyVersionSchema = z
+  .string()
+  .trim()
+  .max(64)
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9._:+-]*$/,
+    'policy version must start with a letter or digit and use only letters, digits, ".", "_", ":", "+" or "-"',
+  )
+
+export type ConsentPolicyVersion = z.infer<typeof consentPolicyVersionSchema>
+
+// Purposes a policy version can be recorded for. `privacy` is the privacy
+// notice the submission was made under; the rest version each opt-in's
+// disclosure text.
+export const CONSENT_POLICY_PURPOSES = [
+  'privacy',
+  'smsMarketing',
+  'emailMarketing',
+  'adStorage',
+  'adUserData',
+  'adPersonalization',
+  'analyticsStorage',
+] as const
+
+export type ConsentPolicyPurpose = (typeof CONSENT_POLICY_PURPOSES)[number]
+
+// Purpose to version label. Every purpose is optional; unknown purposes are
+// rejected, which also bounds the map.
+export const consentPolicyVersionsSchema = z
+  .object({
+    privacy: consentPolicyVersionSchema.optional(),
+    smsMarketing: consentPolicyVersionSchema.optional(),
+    emailMarketing: consentPolicyVersionSchema.optional(),
+    adStorage: consentPolicyVersionSchema.optional(),
+    adUserData: consentPolicyVersionSchema.optional(),
+    adPersonalization: consentPolicyVersionSchema.optional(),
+    analyticsStorage: consentPolicyVersionSchema.optional(),
+  })
+  .strict()
+
+export type ConsentPolicyVersions = z.infer<typeof consentPolicyVersionsSchema>
+
 export const consentVectorSchema = z
   .object({
     adStorage: consentDimensionSchema,
     analyticsStorage: consentDimensionSchema,
     adUserData: consentDimensionSchema,
     adPersonalization: consentDimensionSchema,
-    capturedAt: z.string().datetime({ offset: true }),
+    capturedAt: z.iso.datetime({ offset: true }),
     source: consentSourceSchema,
+    jurisdiction: consentJurisdictionSchema.optional(),
+    policyVersions: consentPolicyVersionsSchema.optional(),
   })
   .strict()
 
@@ -125,12 +214,15 @@ export const browserIdsSchema = z
     fbc: z.string().trim().max(512).optional(),
     fbp: z.string().trim().max(512).optional(),
     ttp: z.string().trim().max(512).optional(),
+    // LinkedIn first-party cookie, used by the LinkedIn Conversions API for match.
+    li_gc: z.string().trim().max(512).optional(),
     ga_client_id: z.string().trim().max(128).optional(),
     ga_session_id: z.string().trim().max(128).optional(),
     ga_session_number: z.string().trim().max(16).optional(),
   })
   .strict()
 
+/** Prefer `attributionSchema` in new code; both names remain supported. */
 export const bookingAttributionSchema = z
   .object({
     // Last-touch fields — flat for back-compat with v0.5.0 and earlier.
@@ -159,14 +251,23 @@ export const bookingAttributionSchema = z
     // compatibility; new capture surfaces should send the full vector.
     consentGiven: z.boolean().optional(),
     consent: consentVectorSchema.optional(),
-    capturedAt: z.string().datetime({ offset: true }).optional(),
+    capturedAt: z.iso.datetime({ offset: true }).optional(),
 
     sessionId: z.string().trim().max(128).optional(),
     visitorId: z.string().trim().max(128).optional(),
   })
   .strict()
 
+/** Prefer `Attribution` in new code; both names remain supported. */
 export type BookingAttribution = z.infer<typeof bookingAttributionSchema>
+
+// Neutral names. The same shapes are stored for form submissions and
+// conversion events, not only bookings. These are aliases (the same schema
+// objects and types), so the booking-named and neutral names interchange.
+export const attributionSchema = bookingAttributionSchema
+export type Attribution = BookingAttribution
+export const attributionChannelSchema = bookingChannelSchema
+export type AttributionChannel = BookingChannel
 
 // ── Input from wire ─────────────────────────────────────────────────────────
 // Honeypot disguised as `website` (Pattern 3 — kept verbatim from old kit).

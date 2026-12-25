@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
-import type { RefreshToken, User } from './types.js'
+import { AuthError, type RefreshToken, type User } from './types.js'
 import type { RefreshTokenStore, UsersStore } from './stores.js'
 
 export function memoryUsersStore(): UsersStore {
@@ -22,6 +22,11 @@ export function memoryUsersStore(): UsersStore {
       return null
     },
     async insert(input) {
+      // Emails are unique. AuthService checks findByEmail first, but only the
+      // store can keep that true when two inserts race.
+      if (byEmail.has(input.email.toLowerCase())) {
+        throw new AuthError('EMAIL_TAKEN', 'email already in use')
+      }
       const id = `usr_${randomBytes(8).toString('hex')}`
       const now = new Date()
       const user: User = { ...input, id, createdAt: now, updatedAt: now }
@@ -91,6 +96,17 @@ export function memoryRefreshTokenStore(): RefreshTokenStore {
         }
       }
       return false
+    },
+    async revokeAllForUser(userId) {
+      const now = new Date()
+      let revoked = 0
+      for (const [id, t] of byId) {
+        if (t.userId === userId && t.revokedAt === null) {
+          byId.set(id, { ...t, revokedAt: now })
+          revoked += 1
+        }
+      }
+      return revoked
     },
     async touch(id) {
       const t = byId.get(id)

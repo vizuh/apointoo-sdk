@@ -35,6 +35,9 @@ jobs:
       - name: Test + Coverage
         run: npm run test:coverage -- --reporter=github-actions
 
+      - name: Check package contents (builds, then inspects npm pack --dry-run)
+        run: npm run check:pack
+
       - name: Upload coverage
         uses: actions/upload-artifact@v7
         if: always()

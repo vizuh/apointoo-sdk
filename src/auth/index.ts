@@ -7,10 +7,19 @@ export {
   MIN_PASSWORD_LENGTH,
   MAX_PASSWORD_LENGTH,
 } from './password.js'
-export { ACCESS_TOKEN_TTL_SECONDS, issueAccessToken, verifyAccessToken } from './jwt.js'
+export {
+  ACCESS_TOKEN_TTL_SECONDS,
+  issueAccessToken,
+  verifyAccessToken,
+  verifyAccessTokenDetailed,
+  type VerifiedAccessToken,
+} from './jwt.js'
+export { refreshTokenIssuedAt, revokedByWatermark } from './revocation.js'
 export type { RefreshTokenStore, UsersStore } from './stores.js'
+export { isAuthError, isAuthErrorCode } from './guards.js'
 export {
   type AccessClaims,
+  AUTH_ERROR_CODES,
   AuthError,
   type AuthErrorCode,
   type RefreshToken,
@@ -18,4 +27,5 @@ export {
   type Role,
   type TokenPair,
   type User,
+  type UserStatus,
 } from './types.js'
